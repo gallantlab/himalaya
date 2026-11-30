@@ -257,7 +257,10 @@ def r2_score_split_svd(y_true, y_pred):
                         beta ** 2)[:, :, 0].T
 
     # fix rounding errors
-    r2 /= r2.sum(0)[None, :]
+    r2_sum = r2.sum(0)
+    # A zero joint prediction gives zero weights for every component.
+    r2_sum[r2_sum == 0] = 1
+    r2 /= r2_sum[None, :]
     # scale by the total R2
     r2 *= full_r2[None, :]
 
