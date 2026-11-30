@@ -103,6 +103,24 @@ def test_r2_score_split_include_correlation(backend, dtype_str, scoring):
     assert_array_almost_equal(s_1, s_2.sum(0), decimal=5)
 
 
+@pytest.mark.parametrize("split", [False, True])
+def test_r2_score_split_svd_zero_joint_prediction(split):
+    backend = set_backend("numpy")
+    y_true = backend.asarray([[-1., -1.], [1., 1.]])
+    y_pred = backend.asarray([[[-1., -1.], [1., 1.]],
+                              [[1., 0.], [-1., 0.]]])
+
+    # The first target's predictions cancel. The second is predicted exactly
+    # by the first component.
+    if split:
+        expected = backend.asarray([[0., 1.], [0., 0.]])
+    else:
+        y_pred = y_pred.sum(0)
+        expected = backend.asarray([0., 1.])
+
+    assert_array_almost_equal(r2_score_split_svd(y_true, y_pred), expected)
+
+
 @pytest.mark.parametrize('dtype_str', ["float32", "float64"])
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
 def test_l2_neg_loss(backend, dtype_str):
