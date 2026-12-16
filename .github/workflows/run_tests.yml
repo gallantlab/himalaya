@@ -6,6 +6,10 @@ on:
       - main
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   run-tests:
     strategy:
@@ -18,6 +22,8 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0  # Required for setuptools-scm to get version from tags
     - name: Set up Python
       uses: actions/setup-python@v7
       with:
@@ -26,18 +32,19 @@ jobs:
     - uses: actions/cache@v6
       with:
         path: ~/.cache/pip
-        key: ${{ runner.os }}-pip-${{ hashFiles('**/setup.py') }}
+        key: ${{ runner.os }}-pip-${{ hashFiles('**/pyproject.toml') }}
         restore-keys: |
           ${{ runner.os }}-pip-
 
     - name: Install dependencies
       run: |
+        pip install --upgrade pip
         pip install torch --index-url https://download.pytorch.org/whl/cpu
-        pip install -e ."[github]"
+        pip install -e . --group test
+        python -c 'import himalaya; print(himalaya.__full_version__)'
 
     - name: Lint with flake8
       run: |
-        pip install -q flake8
         # stop the build if there are Python syntax errors or undefined names
         flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
         # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
@@ -45,8 +52,7 @@ jobs:
 
     - name: Test with pytest
       run: |
-        pip install -q pytest pytest-cov
-        pytest --cov=./  --reruns 2
+        pytest --cov=./ --reruns 2
 
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@v7

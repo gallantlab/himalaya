@@ -36,21 +36,6 @@ viz = ["matplotlib"]
 all = [
   "himalaya[all_backends,viz]",
 ]
-# Kept for compatibility with existing CI workflows until migrated to [dependency-groups]
-github = [
-  "pytest",
-  "himalaya[viz]",
-  "torch",
-  "pytest-rerunfailures",
-]
-doc = [
-  "numpydoc",
-  "sphinx",
-  "sphinx_gallery",
-  "sphinxcontrib-mermaid",
-  "torch",
-  "himalaya[viz]",
-]
 
 [dependency-groups]
 dev = [
