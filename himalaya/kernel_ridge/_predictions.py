@@ -58,15 +58,28 @@ def predict_weighted_kernel_ridge(Ks, dual_weights, deltas, split=False,
         batch = slice(start, start + n_targets_batch)
         dual_weights_batch = dual_weights[:, batch]
         deltas_batch = _batch_or_skip(deltas, batch, axis=1)
-        chi = backend.matmul(Ks, dual_weights_batch)
-        split_predictions = backend.exp(deltas_batch[:, None, :]) * chi
-        if split:
+        exp_deltas_batch = backend.exp(deltas_batch)
+        if not split and exp_deltas_batch.shape[1] == 1:
+            n_train = Ks.shape[2]
+            K_weighted = backend.matmul(
+                exp_deltas_batch[:, 0],
+                Ks.reshape(n_kernels, n_samples * n_train),
+            ).reshape(n_samples, n_train)
+            Y_hat_full[:, batch] = backend.matmul(K_weighted,
+                                                  dual_weights_batch)
+            if intercept is not None:
+                Y_hat_full[:, batch] += intercept[None, batch]
+        elif split:
             if intercept is not None:
                 raise ValueError(
                     "Cannot split the predictions with an intercept.")
-            Y_hat_full[:, :, batch] = split_predictions
+            chi = backend.matmul(Ks, dual_weights_batch)
+            chi *= exp_deltas_batch[:, None, :]
+            Y_hat_full[:, :, batch] = chi
         else:
-            Y_hat_full[:, batch] = split_predictions.sum(0)
+            chi = backend.matmul(Ks, dual_weights_batch)
+            chi *= exp_deltas_batch[:, None, :]
+            Y_hat_full[:, batch] = chi.sum(0)
             if intercept is not None:
                 Y_hat_full[:, batch] += intercept[None, batch]
 
