@@ -242,13 +242,10 @@ def solve_group_ridge_random_search(
             C = backend.matmul(Xtest, Vt.T)
             ev_weighting = eigenvalues[None, :] / (
                 alphas[:, None] + (eigenvalues ** 2)[None, :])
-            too_small_alphas = None
-            if eigenvalues[0] < 0:
-                too_small_alphas = alphas < -eigenvalues[0] * 2
 
             _score_cv_fold_from_decomposition(
                 C=C, U=U, ev_weighting=ev_weighting,
-                too_small_alphas=too_small_alphas, Y=Y,
+                too_small_alphas=None, Y=Y,
                 train_y=train_y, test_y=test_y,
                 fit_intercept=fit_intercept, score_func=score_func,
                 scores_fold=scores[jj], n_targets_batch=n_targets_batch,
@@ -293,8 +290,6 @@ def solve_group_ridge_random_search(
                 X_ = _scale_features(gamma)
                 U, s, Vt = backend.svd(X_, full_matrices=False)
                 del X_
-                if s[0] < 0:
-                    s = backend.clip(s, 0, None)
                 s2 = s ** 2
 
                 primal_weights = backend.zeros_like(
@@ -331,92 +326,6 @@ def solve_group_ridge_random_search(
         return deltas, refit_weights, cv_scores, intercept
     else:
         return deltas, refit_weights, cv_scores
-
-
-def _decompose_ridge(Xtrain, alphas, n_alphas_batch=None, method="svd",
-                     negative_eigenvalues="zeros"):
-    """Precompute resolution matrices for ridge predictions.
-
-    To compute the prediction::
-
-        Ytest_hat = Xtest @ (XTX + alphas * Id)^-1 @ Xtrain^T @ Ytrain
-
-        where XTX = Xtrain^T @ Xtrain,
-
-    this function precomputes::
-
-        matrices = (XTX + alphas * Id)^-1 @ Xtrain^T.
-
-    Parameters
-    ----------
-    Xtrain : array of shape (n_samples_train, n_features)
-        Concatenated input features.
-    alphas : float, or array of shape (n_alphas, )
-        Range of ridge regularization parameter.
-    n_alphas_batch : int or None
-        If not None, returns a generator over batches of alphas.
-    method : str in {"svd"}
-        Method used to diagonalize the kernel.
-    negative_eigenvalues : str in {"nan", "error", "zeros"}
-        If the decomposition leads to negative eigenvalues (wrongly emerging
-        from float32 errors):
-            - "error" raises an error.
-            - "zeros" replaces them with zeros.
-            - "nan" returns nans if the regularization does not compensate
-                twice the smallest negative value, else it ignores the problem.
-
-    Returns
-    -------
-    matrices : array of shape (n_alphas, n_samples_test, n_samples_train) or \
-        (n_alphas, n_features, n_samples_train) if test is not None
-        Precomputed resolution matrices.
-    alpha_batch : slice
-        Slice of the batch of alphas.
-    """
-    backend = get_backend()
-
-    use_alpha_batch = n_alphas_batch is not None
-    if n_alphas_batch is None:
-        n_alphas_batch = len(alphas)
-
-    if method == "svd":
-        # SVD: X = U @ np.diag(eigenvalues) @ Vt
-        U, eigenvalues, Vt = backend.svd(Xtrain, full_matrices=False)
-    else:
-        raise ValueError("Unknown method=%r." % (method, ))
-
-    for start in range(0, len(alphas), n_alphas_batch):
-        batch = slice(start, start + n_alphas_batch)
-
-        ev_weighting = eigenvalues / (alphas[batch, None] + eigenvalues ** 2)
-
-        # negative eigenvalues can emerge from incorrect kernels,
-        # or from float32
-        if eigenvalues[0] < 0:
-            if negative_eigenvalues == "nan":
-                ev_weighting[alphas[batch] < -eigenvalues[0] * 2, :] = \
-                    backend.asarray(backend.nan, type=ev_weighting.dtype)
-
-            elif negative_eigenvalues == "zeros":
-                eigenvalues[eigenvalues < 0] = 0
-
-            elif negative_eigenvalues == "error":
-                raise RuntimeError(
-                    "Negative eigenvalues. Make sure the kernel is positive "
-                    "semi-definite, increase the regularization alpha, or use"
-                    "another solver.")
-            else:
-                raise ValueError("Unknown negative_eigenvalues=%r." %
-                                 (negative_eigenvalues, ))
-
-        matrices = backend.matmul(Vt.T, ev_weighting[:, :, None] * U.T)
-
-        if use_alpha_batch:
-            yield matrices, batch
-        else:
-            return matrices, batch
-
-        del matrices
 
 
 #: Dictionary with all group ridge solvers

@@ -52,3 +52,35 @@ def test_predict_weighted_kernel_ridge_n_targets_batch(backend):
             Ks, dual_weights, deltas, n_targets_batch=10)
 
     assert_array_almost_equal(predictions_dual, predictions_dual_n_targets_batch)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_predict_weighted_kernel_ridge_1d_deltas_and_split(backend):
+    backend = set_backend(backend)
+    _, Ks, _, deltas, dual_weights = _create_dataset(backend)
+    n_targets = dual_weights.shape[1]
+    deltas_1d = deltas[:, 0]
+    deltas_tiled = backend.stack([deltas_1d] * n_targets, 1)
+    intercept = backend.asarray(backend.randn(n_targets), backend.float64)
+
+    pred_1d = predict_weighted_kernel_ridge(
+        Ks, dual_weights, deltas_1d, n_targets_batch=2)
+    pred_2d = predict_weighted_kernel_ridge(
+        Ks, dual_weights, deltas_tiled, n_targets_batch=2)
+    assert_array_almost_equal(pred_1d, pred_2d)
+
+    pred_1d_i = predict_weighted_kernel_ridge(
+        Ks, dual_weights, deltas_1d, intercept=intercept, n_targets_batch=2)
+    pred_2d_i = predict_weighted_kernel_ridge(
+        Ks, dual_weights, deltas_tiled, intercept=intercept, n_targets_batch=2)
+    assert_array_almost_equal(pred_1d_i, pred_2d_i)
+
+    pred_split = predict_weighted_kernel_ridge(
+        Ks, dual_weights, deltas, split=True, n_targets_batch=2)
+    pred_sum = predict_weighted_kernel_ridge(
+        Ks, dual_weights, deltas, split=False, n_targets_batch=2)
+    assert_array_almost_equal(pred_split.sum(0), pred_sum)
+
+    with pytest.raises(ValueError, match="Cannot split"):
+        predict_weighted_kernel_ridge(
+            Ks, dual_weights, deltas, split=True, intercept=intercept)

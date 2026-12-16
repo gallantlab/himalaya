@@ -277,3 +277,18 @@ def test_weighted_different_number_of_samples(solver_name, backend):
 
     with pytest.raises(ValueError, match="Kernels must be square"):
         solver(Ks[:, :4, :3], Y[:4], deltas)
+
+
+@pytest.mark.parametrize('many_targets', [False, True])
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_kernel_ridge_eigenvalues_scalar_alpha(backend, many_targets):
+    backend = set_backend(backend)
+    _, Ks, Y, deltas, _ = _create_dataset(
+        backend, intercept=False, many_targets=many_targets)
+    K = backend.matmul(Ks.T, backend.exp(deltas[:, 0])).T
+    solver = KERNEL_RIDGE_SOLVERS["eigenvalues"]
+
+    w_scalar = solver(K, Y, alpha=1.5, n_targets_batch=7)
+    alpha_vec = backend.full_like(K, fill_value=1.5, shape=Y.shape[1])
+    w_vec = solver(K, Y, alpha=alpha_vec, n_targets_batch=7)
+    assert_array_almost_equal(w_scalar, w_vec)

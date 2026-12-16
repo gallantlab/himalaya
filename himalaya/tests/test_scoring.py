@@ -230,3 +230,32 @@ def test_correlation_score_split(backend, dtype_str):
     s_1 = correlation_score_split(y_true, y_pred)
     s_2 = correlation_score(y_true, y_pred.sum(0))
     assert_array_almost_equal(s_1.sum(0), s_2, decimal=5)
+
+
+@pytest.mark.parametrize('dtype_str', ["float32", "float64"])
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_large_3d_squared_error_sum(backend, dtype_str):
+    if backend == "torch_mps" and dtype_str == "float64":
+        pytest.skip("torch_mps does not support float64")
+    backend = set_backend(backend)
+    dtype = getattr(backend, dtype_str)
+    # 64 * 1024 = 65536 >= 65536 triggers 2D slice buffer loop on CPU
+    y_pred = backend.asarray(backend.randn(3, 64, 1024), dtype=dtype)
+    y_true = backend.asarray(backend.randn(64, 1024), dtype=dtype)
+    y_true[:, 0] = 5.0  # constant target exercises var == 0 handling
+
+    l2_large = l2_neg_loss(y_true, y_pred)
+    l2_ref = backend.concatenate([
+        l2_neg_loss(y_true[:, :512], y_pred[:, :, :512]),
+        l2_neg_loss(y_true[:, 512:], y_pred[:, :, 512:]),
+    ], 1)
+    assert_array_almost_equal(l2_large, l2_ref, decimal=5)
+
+    r2_large = r2_score(y_true, y_pred)
+    r2_ref = backend.concatenate([
+        r2_score(y_true[:, :512], y_pred[:, :, :512]),
+        r2_score(y_true[:, 512:], y_pred[:, :, 512:]),
+    ], 1)
+    assert_array_almost_equal(r2_large, r2_ref, decimal=5)
+    assert_array_almost_equal(r2_large[:, 0],
+                              backend.zeros_like(r2_large[:, 0]))

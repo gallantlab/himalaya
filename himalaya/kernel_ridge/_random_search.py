@@ -55,14 +55,16 @@ def _prepare_cv_splits(cv, Y, device, Y_in_cpu, backend):
             train_y = train_slices
         else:
             train_dev = backend.to_gpu(train, device=device)
-            train_y = backend.to_cpu(train) if Y_in_cpu else train_dev
+            train_y = (backend.asarray(train, device="cpu")
+                       if Y_in_cpu else train_dev)
 
         if isinstance(val_slices, slice):
             val_dev = val_slices
             val_y = val_slices
         else:
             val_dev = backend.to_gpu(val, device=device)
-            val_y = backend.to_cpu(val) if Y_in_cpu else val_dev
+            val_y = (backend.asarray(val, device="cpu")
+                     if Y_in_cpu else val_dev)
 
         splits.append((train_dev, val_dev, train_y, val_y))
     return splits
@@ -149,8 +151,6 @@ def _try_factorize_alpha_operator(ev_sub, C, C_tilde_cache, tau, backend):
         Uw, sw, Vtw = np.linalg.svd(WC / r_safe, full_matrices=False)
     except np.linalg.LinAlgError:
         return None
-    if sw.size == 0 or sw[0] == 0:
-        return None
 
     k = int((sw > tau * sw[0]).sum())
     # Account for lower arithmetic intensity of the (ca, k) @ (k, N_te * w)
@@ -216,9 +216,6 @@ def _score_cv_fold_from_decomposition(
             max_ca = ca
         alpha_specs.append((ev_sub, ca, out_idx))
 
-    if not alpha_specs:
-        return
-
     dtype_str = _dtype_to_str(C.dtype)
     tau = 2e-8 if dtype_str == "float32" else 2e-16
     on_gpu = backend.is_in_gpu(C)
@@ -273,6 +270,21 @@ def _score_cv_fold_from_decomposition(
         Ut_1 = Ut[:, :n1_tr]
         Ut_2 = Ut[:, n1_tr:]
 
+    def _predict_tile(ev_sub, ca, p_b, yh_b, w):
+        if single_factor is not None:
+            L_op, M_basis, k_op = single_factor
+            basis_b = Basis_buf[:k_op * n_samples_test * w].reshape(
+                k_op * n_samples_test, w)
+            backend.matmul(M_basis, p_b, out=basis_b)
+            backend.matmul(
+                L_op, basis_b.reshape(k_op, n_samples_test * w),
+                out=yh_b.reshape(ca, n_samples_test * w))
+        else:
+            M_2d = (single_M_2d if single_M_2d is not None else
+                    (ev_sub[:, None, :] * C[None, :, :]).reshape(
+                        ca * n_samples_test, rank))
+            backend.matmul(M_2d, p_b, out=yh_b)
+
     for start in range(0, n_targets, n_targets_batch):
         stop = min(start + n_targets_batch, n_targets)
         batch = slice(start, stop)
@@ -313,22 +325,7 @@ def _score_cv_fold_from_decomposition(
             for ev_sub, ca, out_idx in alpha_specs:
                 yh_b = Yhat_buf[:ca * n_samples_test * w].reshape(
                     ca * n_samples_test, w)
-                if single_factor is not None:
-                    L_op, M_basis, k_op = single_factor
-                    basis_b = Basis_buf[:k_op * n_samples_test * w].reshape(
-                        k_op * n_samples_test, w)
-                    backend.matmul(M_basis, p_b, out=basis_b)
-                    yh_2d_a = yh_b.reshape(ca, n_samples_test * w)
-                    backend.matmul(
-                        L_op, basis_b.reshape(k_op, n_samples_test * w),
-                        out=yh_2d_a)
-                else:
-                    if single_M_2d is not None:
-                        M_2d = single_M_2d
-                    else:
-                        M_2d = (ev_sub[:, None, :] * C[None, :, :]).reshape(
-                            ca * n_samples_test, rank)
-                    backend.matmul(M_2d, p_b, out=yh_b)
+                _predict_tile(ev_sub, ca, p_b, yh_b, w)
                 yh_3d = yh_b.reshape(ca, n_samples_test, w)
 
                 if is_l2 or is_r2:
@@ -337,22 +334,7 @@ def _score_cv_fold_from_decomposition(
                     err = yh_3d.sum(1)
                     err_sum = err.sum()
                     if bool(backend.isnan(err_sum) | backend.isinf(err_sum)):
-                        if single_factor is not None:
-                            L_op, M_basis, k_op = single_factor
-                            basis_b = Basis_buf[
-                                :k_op * n_samples_test * w].reshape(
-                                    k_op * n_samples_test, w)
-                            backend.matmul(M_basis, p_b, out=basis_b)
-                            backend.matmul(
-                                L_op,
-                                basis_b.reshape(k_op, n_samples_test * w),
-                                out=yh_b.reshape(ca, n_samples_test * w))
-                        else:
-                            M_fb = (
-                                single_M_2d if single_M_2d is not None else
-                                (ev_sub[:, None, :] * C[None, :, :]).reshape(
-                                    ca * n_samples_test, rank))
-                            backend.matmul(M_fb, p_b, out=yh_b)
+                        _predict_tile(ev_sub, ca, p_b, yh_b, w)
                         with warnings.catch_warnings():
                             warnings.filterwarnings("ignore",
                                                     category=UserWarning)
@@ -721,12 +703,9 @@ def solve_multiple_kernel_ridge_random_search(
         refit_weights *= backend.to_cpu(best_alphas)
 
     if fit_intercept:
-        if return_weights == 'dual':
-            intercept = backend.to_cpu(Y_offset)
-            intercept -= ((backend.to_cpu(Ks_rows) @ refit_weights) *
-                          backend.to_cpu(backend.exp(deltas))).sum(0)
-        else:
-            return NotImplementedError()
+        intercept = backend.to_cpu(Y_offset)
+        intercept -= ((backend.to_cpu(Ks_rows) @ refit_weights) *
+                      backend.to_cpu(backend.exp(deltas))).sum(0)
 
     results = [deltas, refit_weights, cv_scores]
     if return_alphas:
@@ -853,111 +832,6 @@ def generate_dirichlet_samples(n_samples, n_kernels, concentration=[.1, 1.],
     gammas = backend.asarray(gammas)
 
     return gammas
-
-
-def _decompose_kernel_ridge(Ktrain, alphas, Ktest=None, n_alphas_batch=None,
-                            method="eigh", negative_eigenvalues="zeros"):
-    """Precompute resolution matrices for kernel ridge predictions.
-
-    To compute the prediction::
-
-        Ytest_hat = Ktest @ (Ktrain + alphas * Id)^-1 @ Ytrain
-
-    this function precomputes::
-
-        matrices = Ktest @ (Ktrain + alphas * Id)^-1
-
-    or just::
-
-        matrices = (Ktrain + alphas * Id)^-1
-
-    if Ktest is None.
-
-    Parameters
-    ----------
-    Ktrain : array of shape (n_samples_train, n_samples_train)
-        Training kernel for one feature space.
-    alphas : float, or array of shape (n_alphas, )
-        Range of ridge regularization parameter.
-    Ktest : array of shape (n_samples_test, n_samples_train)
-        Testing kernel for one feature space.
-    n_alphas_batch : int or None
-        If not None, returns a generator over batches of alphas.
-    method : str in {"eigh", "svd"}
-        Method used to diagonalize the kernel.
-    negative_eigenvalues : str in {"nan", "error", "zeros"}
-        If the decomposition leads to negative eigenvalues (wrongly emerging
-        from float32 errors):
-            - "error" raises an error.
-            - "zeros" replaces them with zeros.
-            - "nan" returns nans if the regularization does not compensate
-                twice the smallest negative value, else it ignores the problem.
-
-    Returns
-    -------
-    matrices : array of shape (n_alphas, n_samples_train, n_samples_train) or \
-        (n_alphas, n_samples_test, n_samples_train) if Ktest is not None
-        Precomputed resolution matrices.
-    alpha_batch : slice
-        Slice of the batch of alphas.
-    """
-    backend = get_backend()
-
-    use_alpha_batch = n_alphas_batch is not None
-    if n_alphas_batch is None:
-        n_alphas_batch = len(alphas)
-
-    if method == "eigh":
-        # diagonalization: K = V @ np.diag(eigenvalues) @ V.T
-        eigenvalues, V = backend.eigh(Ktrain)
-        # match SVD notations: K = U @ np.diag(eigenvalues) @ Vt
-        U = V
-        Vt = V.T
-    elif method == "svd":
-        # SVD: K = U @ np.diag(eigenvalues) @ Vt
-        U, eigenvalues, Vt = backend.svd(Ktrain)
-    else:
-        raise ValueError("Unknown method=%r." % (method, ))
-
-    if Ktest is not None:
-        Ktest_V = backend.matmul(Ktest, Vt.T)
-
-    for start in range(0, len(alphas), n_alphas_batch):
-        batch = slice(start, start + n_alphas_batch)
-
-        ev_weighting = (alphas[batch, None] + eigenvalues) ** -1
-
-        # negative eigenvalues can emerge from incorrect kernels,
-        # or from float32
-        if eigenvalues[0] < 0:
-            if negative_eigenvalues == "nan":
-                ev_weighting[alphas[batch] < -eigenvalues[0] *
-                             2, :] = backend.asarray(backend.nan,
-                                                     dtype=ev_weighting.dtype)
-
-            elif negative_eigenvalues == "zeros":
-                eigenvalues[eigenvalues < 0] = 0
-
-            elif negative_eigenvalues == "error":
-                raise RuntimeError(
-                    "Negative eigenvalues. Make sure the kernel is positive "
-                    "semi-definite, increase the regularization alpha, or use"
-                    "another solver.")
-            else:
-                raise ValueError("Unknown negative_eigenvalues=%r." %
-                                 (negative_eigenvalues, ))
-
-        if Ktest is not None:
-            matrices = backend.matmul(Ktest_V, ev_weighting[:, :, None] * U.T)
-        else:
-            matrices = backend.matmul(Vt.T, ev_weighting[:, :, None] * U.T)
-
-        if use_alpha_batch:
-            yield matrices, batch
-        else:
-            return matrices, batch
-
-        del matrices
 
 
 def solve_kernel_ridge_cv_eigenvalues(

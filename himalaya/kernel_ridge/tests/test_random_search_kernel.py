@@ -384,3 +384,178 @@ def test_solve_multiple_kernel_ridge_random_search_fast_paths_equivalence(
         jitter_alphas=True, conservative=True, random_state=0,
         progress_bar=False)
     assert res_corr[1].shape == Y.shape
+
+
+def test_random_search_helper_edge_cases(monkeypatch):
+    from himalaya.kernel_ridge._random_search import (
+        _index_to_slices,
+        _prepare_cv_splits,
+        _try_factorize_alpha_operator,
+    )
+
+    assert _index_to_slices([]) is None
+    assert _index_to_slices(np.zeros((2, 2), dtype=int)) is None
+    assert _index_to_slices([5]) == slice(5, 6)
+    assert _index_to_slices([2, 3, 4]) == slice(2, 5)
+    assert _index_to_slices([0, 1, 4, 5]) == (slice(0, 2), slice(4, 6))
+    assert _index_to_slices([4, 5, 0, 1]) is None
+    assert _index_to_slices([0, 2, 4]) is None
+
+    backend = set_backend("numpy")
+
+    class _EmptySplit:
+        def split(self, Y):
+            yield np.arange(len(Y)), np.array([], dtype=int)
+
+    with pytest.raises(ValueError, match="Empty train or validation set"):
+        _prepare_cv_splits(_EmptySplit(), np.zeros((4, 2)), None, False,
+                           backend)
+
+    C_zero = np.zeros((10, 36), dtype=np.float64)
+    ev_valid = 1.0 / (np.logspace(-2, 4, 12)[:, None] + np.ones((1, 36)))
+    assert _try_factorize_alpha_operator(
+        ev_valid, C_zero, {}, 2e-16, backend) is None
+
+    C_ones = np.ones((10, 36), dtype=np.float64)
+    ev_inf = ev_valid.copy()
+    ev_inf[0, 0] = np.inf
+    assert _try_factorize_alpha_operator(
+        ev_inf, C_ones, {}, 2e-16, backend) is None
+
+    # High-rank Cauchy grid where factorization does not beat direct GEMM cost
+    ev_full_rank = 1.0 / (
+        np.logspace(-12, 12, 8)[:, None] + np.logspace(-12, 12, 32)[None, :])
+    assert _try_factorize_alpha_operator(
+        ev_full_rank, np.ones((4, 32)), {}, 2e-16, backend) is None
+
+    # SVD failure gracefully returns None
+    def _raise_svd(*args, **kwargs):
+        raise np.linalg.LinAlgError("forced")
+
+    monkeypatch.setattr(np.linalg, "svd", _raise_svd)
+    assert _try_factorize_alpha_operator(
+        ev_valid, C_ones, {}, 2e-16, backend) is None
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_multiple_kernel_ridge_random_search_custom_cv_and_cpu_flags(
+        backend):
+    backend = set_backend(backend)
+    Ks, Y, gammas, _ = _create_dataset(backend, n_targets=5)
+    Ks = Ks[:, :12, :12]
+    Y = backend.copy(Y[:12])
+    Y[:, 0] = 0.0  # zero-variance target column for r2_score
+    alphas = backend.asarray_like(backend.logspace(-1, 3, 5), Ks)
+
+    # Splits exercise all (tuple/slice/array) combinations in _extract_kernel_fold
+    custom_cv = [
+        (np.array([0, 1, 2, 6, 7, 8, 9, 10]), np.array([3, 11])),
+        (np.array([0, 1, 2, 3, 4, 5, 6, 7]), np.array([8, 10])),
+        (np.array([0, 2, 4, 6, 8, 9, 10, 11]), np.array([1])),
+    ]
+
+    res_cpu_flags = solve_multiple_kernel_ridge_random_search(
+        Ks, Y, n_iter=gammas, alphas=alphas, score_func=r2_score,
+        cv=custom_cv, return_weights="dual", n_targets_batch=2,
+        Ks_in_cpu=True, Y_in_cpu=True, progress_bar=False)
+    res_default = solve_multiple_kernel_ridge_random_search(
+        Ks, Y, n_iter=gammas, alphas=alphas, score_func=r2_score,
+        cv=custom_cv, return_weights="dual", progress_bar=False)
+
+    assert_array_almost_equal(res_cpu_flags[2], res_default[2], decimal=6)
+    assert_array_almost_equal(res_cpu_flags[1], res_default[1], decimal=6)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_multiple_kernel_ridge_random_search_indefinite_and_overflow(
+        backend):
+    from himalaya.scoring import l2_neg_loss
+    backend = set_backend(backend)
+    _, Y, gammas, Xs = _create_dataset(backend, n_targets=4)
+    n_samples = Y.shape[0]
+    eye = backend.asarray_like(np.eye(n_samples), Y)
+    # Rank-deficient kernels shifted by -0.5 * I guarantee eigenvalues[0] == -0.5
+    Ks_low = backend.stack([X[:, :5] @ X[:, :5].T for X in Xs])
+    Ks_indef = Ks_low - 0.5 * eye[None, :, :]
+
+    # 1) All candidate alphas too small -> early -1e5 score assignment & refit clip
+    alphas_all_small = backend.asarray_like([0.05, 0.1], Ks_indef)
+    _, weights_small, cv_small = solve_multiple_kernel_ridge_random_search(
+        Ks_indef, Y, n_iter=gammas[:2], alphas=alphas_all_small,
+        return_weights="dual", progress_bar=False)
+    assert_array_almost_equal(
+        cv_small, backend.full_like(cv_small, fill_value=-1e5), decimal=3)
+    assert weights_small.shape == Y.shape
+
+    # 2) Partial invalid alphas: compare unbatched vs n_alphas_batch=2
+    alphas_mixed = backend.asarray_like(
+        [0.05, 0.1, 0.2, 2.0, 5.0, 10.0], Ks_indef)
+    res_unbatched = solve_multiple_kernel_ridge_random_search(
+        Ks_indef, Y, n_iter=gammas, alphas=alphas_mixed,
+        return_weights="dual", n_alphas_batch=None, progress_bar=False)
+    res_batched = solve_multiple_kernel_ridge_random_search(
+        Ks_indef, Y, n_iter=gammas, alphas=alphas_mixed,
+        return_weights="dual", n_alphas_batch=2, progress_bar=False)
+    assert_array_almost_equal(res_unbatched[2], res_batched[2], decimal=6)
+    assert_array_almost_equal(res_unbatched[1], res_batched[1], decimal=6)
+
+    # 3) Dense alpha grid on n_samples=150, cv=3 (train rank=100) exercises
+    # Cauchy-SVD factorization (single_factor is not None) on finite & overflow Y
+    X150 = backend.asarray(backend.randn(150, 149), backend.float32)
+    Ks_150 = backend.stack([X150 @ X150.T, (X150[:, :80] @ X150[:, :80].T)])
+    Y_150 = backend.asarray(backend.randn(150, 4), backend.float32)
+    gammas_32 = backend.asarray(gammas[:2], dtype=backend.float32)
+    alphas_dense = backend.asarray_like(backend.logspace(2, 4, 30), Ks_150)
+
+    res_svd_fast = solve_multiple_kernel_ridge_random_search(
+        Ks_150, Y_150, n_iter=gammas_32, alphas=alphas_dense, cv=3,
+        score_func=l2_neg_loss, progress_bar=False)
+    res_svd_ref = solve_multiple_kernel_ridge_random_search(
+        Ks_150, Y_150, n_iter=gammas_32, alphas=alphas_dense, cv=3,
+        score_func=l2_neg_loss, n_alphas_batch=5, progress_bar=False)
+    assert_array_almost_equal(res_svd_fast[2], res_svd_ref[2], decimal=4)
+
+    Y_overflow = Y_150 * 1e22
+    for alphas_over in (alphas_dense[:3], alphas_dense):
+        _, _, cv_over = solve_multiple_kernel_ridge_random_search(
+            Ks_150, Y_overflow, n_iter=gammas_32[:1], alphas=alphas_over,
+            cv=3, score_func=l2_neg_loss, progress_bar=False)
+        assert cv_over.shape == (1, Y_150.shape[1])
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_multiple_kernel_ridge_random_search_invalid_args(backend):
+    backend = set_backend(backend)
+    Ks, Y, gammas, Xs = _create_dataset(backend, n_targets=3)
+    Ks = Ks[:, :12, :12]
+    Y = Y[:12]
+    Xs = [X[:12] for X in Xs]
+
+    with pytest.raises(ValueError, match="Unknown parameter n_iter"):
+        solve_multiple_kernel_ridge_random_search(
+            Ks, Y, n_iter=backend.ones_like(Ks, shape=(2, )))
+
+    with pytest.raises(NotImplementedError):
+        solve_multiple_kernel_ridge_random_search(
+            Ks, Y, n_iter=gammas, fit_intercept=True, return_weights="primal",
+            Xs=Xs)
+
+    with pytest.raises(ValueError, match="Cannot compute the intercept"):
+        solve_multiple_kernel_ridge_random_search(
+            Ks, Y, n_iter=gammas, fit_intercept=True, return_weights=None)
+
+    with pytest.raises(ValueError, match="Unknown method"):
+        solve_multiple_kernel_ridge_random_search(
+            Ks, Y, n_iter=gammas, diagonalize_method="invalid")
+
+    with pytest.raises(ValueError, match="Xs is needed"):
+        solve_multiple_kernel_ridge_random_search(
+            Ks, Y, n_iter=gammas, return_weights="primal", Xs=None)
+
+    with pytest.raises(ValueError, match="Unknown parameter return_weights"):
+        solve_multiple_kernel_ridge_random_search(
+            Ks, Y, n_iter=gammas, return_weights="invalid")
+
+    with pytest.raises(NotImplementedError):
+        solve_multiple_kernel_ridge_random_search(
+            Ks, Y, n_iter=gammas, local_alpha=False, conservative=True)

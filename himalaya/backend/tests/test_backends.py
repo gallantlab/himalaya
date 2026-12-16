@@ -236,3 +236,48 @@ def test_dtype_to_str_wrong_input():
 
     with pytest.raises(NotImplementedError):
         _dtype_to_str(42)
+
+
+def test_numpy_eigh_and_svd_fallbacks(monkeypatch):
+    import numpy as np
+    import scipy.linalg
+
+    backend = set_backend("numpy")
+    rng = np.random.RandomState(0)
+    X = rng.randn(6, 8)
+    K = X @ X.T
+
+    # eigh with kwargs forwards to scipy.linalg.eigh
+    vals_sub, vecs_sub = backend.eigh(K, subset_by_index=[0, 2])
+    vals_ref, _ = scipy.linalg.eigh(K)
+    assert vals_sub.shape == (3, )
+    assert vecs_sub.shape == (6, 3)
+    assert_array_almost_equal(vals_sub, vals_ref[:3])
+
+    # svd rejects 1D input
+    with pytest.raises(NotImplementedError):
+        backend.svd(np.ones(4))
+
+    # eigh LinAlgError fallback to scipy.linalg.eigh(driver="evr")
+    def _raise_eigh(*args, **kwargs):
+        raise np.linalg.LinAlgError("forced eigh failure")
+
+    monkeypatch.setattr(np.linalg, "eigh", _raise_eigh)
+    vals_fb, vecs_fb = backend.eigh(K)
+    assert_array_almost_equal(vals_fb, vals_ref)
+    assert_array_almost_equal((vecs_fb * vals_fb) @ vecs_fb.T, K)
+
+    # svd LinAlgError fallback to scipy.linalg.svd(lapack_driver="gesvd")
+    def _raise_svd(*args, **kwargs):
+        raise np.linalg.LinAlgError("forced svd failure")
+
+    monkeypatch.setattr(np.linalg, "svd", _raise_svd)
+    U, s, Vt = backend.svd(X, full_matrices=False)
+    assert_array_almost_equal((U * s) @ Vt, X)
+
+    X3 = np.stack([X, X * 2.0])
+    U3, s3, Vt3 = backend.svd(X3, full_matrices=False)
+    assert U3.shape == (2, 6, 6)
+    assert s3.shape == (2, 6)
+    assert Vt3.shape == (2, 6, 8)
+    assert_array_almost_equal((U3[1] * s3[1]) @ Vt3[1], X3[1])
