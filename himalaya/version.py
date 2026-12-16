@@ -1,0 +1,13 @@
+"""Defines version to be imported in the module."""
+# Version is automatically managed by setuptools-scm,
+# which generates himalaya/_version.py during build.
+
+try:
+    from himalaya._version import version as __version__
+    __full_version__ = __version__
+except ImportError:
+    # Build ran without setuptools-scm (e.g. --no-build-isolation without it
+    # installed), so _version.py was never generated. Use an obviously-wrong
+    # placeholder in this case.
+    __version__ = "0+unknown"
+    __full_version__ = __version__

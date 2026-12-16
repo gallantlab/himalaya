@@ -162,8 +162,8 @@ Developers can also install ``himalaya`` in editable mode via:
 .. |Github| image:: https://img.shields.io/badge/github-himalaya-blue
    :target: https://github.com/gallantlab/himalaya
 
-.. |Python| image:: https://img.shields.io/badge/python-3.7%2B-blue
-   :target: https://www.python.org/downloads/release/python-370
+.. |Python| image:: https://img.shields.io/badge/python-3.10%2B-blue
+   :target: https://www.python.org/downloads/release/python-3100
 
 .. |License| image:: https://img.shields.io/badge/License-BSD%203--Clause-blue.svg
    :target: https://opensource.org/licenses/BSD-3-Clause

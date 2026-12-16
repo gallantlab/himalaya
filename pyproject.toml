@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64", "setuptools_scm>=8", "wheel"]
+requires = ["setuptools>=77", "setuptools-scm>=8", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,10 +7,22 @@ name = "himalaya"
 dynamic = ["version"]
 description = "Multiple-target machine learning"
 readme = {file = "README.rst", content-type = "text/x-rst"}
-requires-python = ">=3.9"
-license = {file = "LICENSE.md"}
+requires-python = ">=3.10"
+license = "BSD-3-Clause"
+license-files = ["LICENSE.md"]
 maintainers = [
   {name = "Tom Dupre la Tour", email = "tomdlt@berkeley.edu"},
+]
+classifiers = [
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Scientific/Engineering",
 ]
 dependencies = [
   "numpy",
@@ -20,25 +32,58 @@ dependencies = [
 [project.optional-dependencies]
 all_backends = ["cupy", "torch"]
 viz = ["matplotlib"]
-test = ["pytest", "himalaya[viz]", "himalaya[all_backends]"]
-github = ["pytest", "himalaya[viz]", "torch", "pytest-rerunfailures"]
 all = [
-  "himalaya[all_backends,viz,test]"
+  "himalaya[all_backends,viz]",
+]
+# Kept for compatibility with existing CI workflows until migrated to [dependency-groups]
+github = [
+  "pytest",
+  "himalaya[viz]",
+  "torch",
+  "pytest-rerunfailures",
 ]
 doc = [
   "numpydoc",
   "sphinx",
   "sphinx_gallery",
   "sphinxcontrib-mermaid",
-  "torch", # only pytorch, because cupy doesn't run on github
-  "himalaya[viz]"
+  "torch",
+  "himalaya[viz]",
 ]
 
-[tool.setuptools_scm]
-version_file = "himalaya/_version.py"
-local_scheme = "no-local-version"
+[dependency-groups]
+dev = [
+  {include-group = "test"},
+  {include-group = "doc"},
+]
+test = [
+  "matplotlib",
+  "pytest",
+  "pytest-cov",
+  "pytest-rerunfailures",
+  "flake8",
+]
+doc = [
+  "matplotlib",
+  "numpydoc",
+  "sphinx",
+  "sphinx_gallery",
+  "sphinxcontrib-mermaid",
+]
 
 [project.urls]
 Homepage = "https://gallantlab.org/himalaya/"
 Source = "https://github.com/gallantlab/himalaya"
 Issues = "https://github.com/gallantlab/himalaya/issues"
+
+[tool.setuptools.packages.find]
+include = ["himalaya*"]
+
+[tool.setuptools_scm]
+version_file = "himalaya/_version.py"
+local_scheme = "no-local-version"
+
+[tool.codespell]
+skip = ".git,*.pdf,*.svg,*.css,build,_build"
+check-hidden = true
+ignore-words-list = "fro"
