@@ -119,6 +119,7 @@ def solve_group_ridge_random_search(
 
     dtype = Xs[0].dtype
     gammas = backend.copy(backend.asarray(gammas, dtype=dtype))
+    dtype = gammas.dtype
     # A weight that casts to zero, or whose sqrt is flushed to zero, zeroes X_
     # and then fills it with NaNs when the scaling is undone. In float32, this
     # happens with weights sampled from a Dirichlet distribution with a small
@@ -339,7 +340,7 @@ def solve_group_ridge_random_search(
         for kk in range(n_spaces):
             X_[:, slices[kk]] /= backend.sqrt(gamma[kk])
 
-    deltas = backend.log(best_gammas / best_alphas[None, :])
+    deltas = backend.log(best_gammas) - backend.log(best_alphas[None, :])
 
     if fit_intercept:
         intercept = (backend.to_cpu(Y_offset) -
