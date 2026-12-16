@@ -221,4 +221,4 @@ def svd(X, full_matrices=True):
                              lapack_driver="gesvd")
             for Xi in X
         ]
-        return map(np.stack, zip(*UsV_list))
+        return tuple(map(np.stack, zip(*UsV_list)))
