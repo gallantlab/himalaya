@@ -11,7 +11,8 @@ requires-python = ">=3.10"
 license = "BSD-3-Clause"
 license-files = ["LICENSE.md"]
 maintainers = [
-  {name = "Tom Dupre la Tour", email = "tomdlt@berkeley.edu"},
+  {name = "Tom Dupré la Tour", email = "tomdlt@berkeley.edu"},
+  {name = "Matteo Visconti di Oleggio Castello", email = "mvdoc@berkeley.edu"},
 ]
 classifiers = [
   "Intended Audience :: Science/Research",
