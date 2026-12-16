@@ -3,6 +3,23 @@ import warnings
 from .backend import get_backend
 
 
+def _squared_error_sum(backend, y_true, y_pred, axis):
+    """Compute ((y_true - y_pred) ** 2).sum(axis) without large 3D temporaries."""
+    if (axis == 1 and y_pred.ndim == 3 and not backend.is_in_gpu(y_pred) and
+            y_pred.shape[0] > 1 and
+            y_pred.shape[1] * y_pred.shape[2] >= 65536):
+        n_pred, n_samples, n_targets = y_pred.shape
+        error = backend.zeros_like(y_pred, shape=(n_pred, n_targets))
+        buf = backend.zeros_like(y_true, shape=(n_samples, n_targets))
+        for ii in range(n_pred):
+            buf[:] = y_pred[ii]
+            buf -= y_true
+            buf *= buf
+            error[ii] = buf.sum(0)
+        return error
+    return ((y_true - y_pred) ** 2).sum(axis)
+
+
 def l2_neg_loss(y_true, y_pred):
     """L2 negative loss, computed for multiple predictions.
 
@@ -27,7 +44,7 @@ def l2_neg_loss(y_true, y_pred):
     axis = 1 if len(y_pred.shape) > len(y_true.shape) else 0
     n_samples = y_true.shape[0]
 
-    error = ((y_true - y_pred) ** 2).sum(axis)
+    error = _squared_error_sum(backend, y_true, y_pred, axis)
     l2 = -error / n_samples
 
     return l2
@@ -56,7 +73,7 @@ def r2_score(y_true, y_pred):
     # broadcasting if y_pred has more dimensions
     axis = 1 if len(y_pred.shape) > len(y_true.shape) else 0
 
-    error = ((y_true - y_pred) ** 2).sum(axis)
+    error = _squared_error_sum(backend, y_true, y_pred, axis)
     var = ((y_true - y_true.mean(0)) ** 2).sum(0)
     r2 = 1. - error / var
     if axis == 0:
@@ -333,6 +350,10 @@ def correlation_score_split(y_true, y_pred):
 
 def _check_finite(y_pred):
     backend = get_backend()
+
+    total = y_pred.sum()
+    if not (backend.isnan(total) or backend.isinf(total)):
+        return y_pred
 
     is_nan = backend.isnan(y_pred)
     if backend.any(is_nan):

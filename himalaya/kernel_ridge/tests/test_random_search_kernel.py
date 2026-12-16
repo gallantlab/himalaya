@@ -332,3 +332,55 @@ def test_multiple_kernel_ridge_clamps_using_post_cast_dtype(monkeypatch):
     assert np.isfinite(scores).all()
     expected_delta = np.log(np.finfo("float32").tiny)
     assert np.isclose(deltas[0], expected_delta).all()
+
+
+@pytest.mark.parametrize('dtype_str', ['float32', 'float64'])
+@pytest.mark.parametrize('fit_intercept', [False, True])
+@pytest.mark.parametrize('shuffle_cv', [False, True])
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_multiple_kernel_ridge_random_search_fast_paths_equivalence(
+        backend, shuffle_cv, fit_intercept, dtype_str):
+    """Verify fast built-in scoring, 2-slice KFold, and Cauchy-SVD compression
+    match generic custom-callable and alpha-batched execution."""
+    from himalaya.scoring import l2_neg_loss, correlation_score
+    if backend == "torch_mps" and dtype_str == "float64":
+        pytest.skip("torch_mps does not support float64")
+    backend = set_backend(backend)
+
+    Ks, Y, gammas, _ = _create_dataset(backend, n_targets=12)
+    Ks = backend.asarray(Ks, dtype=getattr(backend, dtype_str))
+    Y = backend.asarray(Y, dtype=getattr(backend, dtype_str))
+    gammas = backend.asarray(gammas, dtype=getattr(backend, dtype_str))
+    # Wide alpha grid triggers Cauchy-SVD operator compression when unbatched
+    alphas = backend.asarray_like(backend.logspace(-2, 16, 20), Ks)
+    cv = sklearn.model_selection.KFold(
+        n_splits=5, shuffle=shuffle_cv,
+        random_state=0 if shuffle_cv else None)
+
+    for builtin_score in (l2_neg_loss, r2_score):
+        def custom_score(y_true, y_pred):
+            return builtin_score(y_true, y_pred)
+
+        res_fast = solve_multiple_kernel_ridge_random_search(
+            Ks, Y, n_iter=gammas, alphas=alphas, score_func=builtin_score,
+            cv=cv, fit_intercept=fit_intercept, return_weights="dual",
+            n_targets_batch=5, progress_bar=False)
+        res_ref = solve_multiple_kernel_ridge_random_search(
+            Ks, Y, n_iter=gammas, alphas=alphas, score_func=custom_score,
+            cv=cv, fit_intercept=fit_intercept, return_weights="dual",
+            n_targets_batch_refit=5, n_alphas_batch=4, progress_bar=False)
+
+        decimal = 4 if dtype_str == "float32" else 10
+        assert_array_almost_equal(res_fast[2], res_ref[2], decimal=decimal)
+        assert_array_almost_equal(res_fast[0], res_ref[0], decimal=decimal)
+        assert_array_almost_equal(res_fast[1], res_ref[1], decimal=decimal)
+        if fit_intercept:
+            assert_array_almost_equal(res_fast[3], res_ref[3], decimal=decimal)
+
+    # Also smoke-test correlation_score, jitter_alphas, and conservative
+    res_corr = solve_multiple_kernel_ridge_random_search(
+        Ks, Y, n_iter=4, alphas=alphas[:6], score_func=correlation_score,
+        cv=cv, fit_intercept=fit_intercept, return_weights="dual",
+        jitter_alphas=True, conservative=True, random_state=0,
+        progress_bar=False)
+    assert res_corr[1].shape == Y.shape

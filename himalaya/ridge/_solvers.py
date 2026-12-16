@@ -108,17 +108,19 @@ def solve_ridge_svd(X, Y, alpha=1., method="svd", fit_intercept=False,
     if n_targets_batch is None:
         n_targets_batch = n_targets
 
+    if inverse.shape[1] == 1 and n_samples < n_targets:
+        resolution = backend.matmul(Vt.T, inverse * U.T)
+    else:
+        resolution = None
+
     for start in range(0, n_targets, n_targets_batch):
         batch = slice(start, start + n_targets_batch)
-
-        iUT = _batch_or_skip(inverse, batch, 1)[:, None, :] * U.T[:, :, None]
-        iUT = backend.transpose(iUT, (2, 0, 1))
-        # iUT.shape = (1 or n_targets_batch, n_samples, n_samples)
-
-        if Y.shape[0] < Y.shape[1]:
-            weights_batch = ((Vt.T @ iUT) @ Y.T[batch, :, None])[:, :, 0].T
+        if resolution is not None:
+            weights_batch = backend.matmul(resolution, Y[:, batch])
         else:
-            weights_batch = Vt.T @ (iUT @ Y.T[batch, :, None])[:, :, 0].T
+            Ut_Y = backend.matmul(U.T, Y[:, batch])
+            Ut_Y *= _batch_or_skip(inverse, batch, 1)
+            weights_batch = backend.matmul(Vt.T, Ut_Y)
         weights[:, batch] = backend.to_cpu(weights_batch)
 
     if fit_intercept:
