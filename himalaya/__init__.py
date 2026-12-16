@@ -1,9 +1,6 @@
 from . import backend, kernel_ridge, lasso, progress_bar, ridge, scoring, utils, viz
 
-try:
-    from ._version import __version__
-except ImportError:  # running from a source tree that was never built/installed
-    __version__ = "unknown"
+from .version import __full_version__, __version__  # noqa: F401
 
 __all__ = [
     backend,
