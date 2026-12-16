@@ -119,7 +119,14 @@ def solve_multiple_kernel_ridge_random_search(
         raise ValueError("Unknown parameter n_iter=%r." % (n_iter, ))
 
     dtype = Ks.dtype
-    gammas = backend.asarray(gammas, dtype=dtype)
+    gammas = backend.copy(backend.asarray(gammas, dtype=dtype))
+    dtype = gammas.dtype
+    # Clamp tiny nonnegative weights to the smallest normal float so
+    # log(best_gammas) stays finite when a float32 weight underflows to zero.
+    min_normal = backend.asarray_like(
+        np.finfo(_dtype_to_str(dtype)).tiny, gammas)
+    small_nonnegative = (gammas >= 0) & (gammas < min_normal)
+    gammas[small_nonnegative] = min_normal
     device = getattr(gammas, "device", None)
     Y = backend.asarray(Y, dtype=dtype, device="cpu" if Y_in_cpu else device)
 
@@ -345,7 +352,7 @@ def solve_multiple_kernel_ridge_random_search(
     # End of main loop
     ###########################################################################
 
-    deltas = backend.log(best_gammas / best_alphas[None, :])
+    deltas = backend.log(best_gammas) - backend.log(best_alphas[None, :])
     if return_weights == 'dual':
         refit_weights *= backend.to_cpu(best_alphas)
 

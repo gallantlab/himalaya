@@ -187,6 +187,70 @@ def test_group_ridge_scales_float32_with_small_explicit_gamma(
     assert np.array_equal(gammas, original_gammas)
 
 
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_group_ridge_float32_small_gamma_with_large_alpha(backend):
+    backend = set_backend(backend)
+    random_state = np.random.RandomState(1)
+    Xs = [
+        backend.asarray(random_state.randn(20, n_features), backend.float32)
+        for n_features in (3, 4)
+    ]
+    Y = backend.asarray(random_state.randn(20, 2), backend.float32)
+    gammas = np.array([[0.0, 1.0]], dtype="float32")
+    alpha = 1e8
+
+    deltas, coefficients, scores = solve_group_ridge_random_search(
+        Xs,
+        Y,
+        n_iter=gammas,
+        alphas=alpha,
+        cv=2,
+        return_weights=True,
+        progress_bar=False,
+    )
+
+    deltas_np = backend.to_numpy(deltas)
+    assert np.isfinite(deltas_np).all()
+    assert np.isfinite(backend.to_numpy(coefficients)).all()
+    assert np.isfinite(backend.to_numpy(scores)).all()
+    expected_delta = np.log(np.finfo("float32").tiny) - np.log(alpha)
+    assert np.isclose(deltas_np[0], expected_delta, rtol=1e-5).all()
+
+
+def test_group_ridge_clamps_using_post_cast_dtype(monkeypatch):
+    # Simulate a backend like torch_mps that automatically downcasts float64
+    # inputs to float32 inside backend.asarray.
+    backend = set_backend("numpy")
+    orig_asarray = backend.asarray
+
+    def downcasting_asarray(a, dtype=None, order=None, device=None):
+        if dtype is not None and np.dtype(dtype) == np.float64:
+            dtype = np.float32
+        return orig_asarray(a, dtype=dtype, order=order, device=device)
+
+    monkeypatch.setattr(backend, "asarray", downcasting_asarray)
+
+    random_state = np.random.RandomState(1)
+    Xs = [random_state.randn(20, n_features) for n_features in (3, 4)]
+    Y = random_state.randn(20, 2)
+    gammas = np.array([[0.5, 0.5], [1e-46, 1.0]], dtype="float64")
+
+    deltas, coefficients, scores = solve_group_ridge_random_search(
+        Xs,
+        Y,
+        n_iter=gammas,
+        cv=2,
+        return_weights=True,
+        progress_bar=False,
+    )
+
+    assert np.isfinite(deltas).all()
+    assert np.isfinite(coefficients).all()
+    assert np.isfinite(scores).all()
+    expected_delta = np.log(np.finfo("float32").tiny)
+    assert np.isclose(deltas, expected_delta).any()
+
+
 @pytest.mark.parametrize('backend', GPU_BACKENDS)
 def test_solve_group_ridge_random_search_Y_in_cpu(backend):
     """Test that Y_in_cpu=True works correctly with GPU backends.

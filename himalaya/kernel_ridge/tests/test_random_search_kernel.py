@@ -10,6 +10,7 @@ from himalaya.backend import ALL_BACKENDS
 from himalaya.utils import assert_array_almost_equal
 from himalaya.scoring import r2_score
 
+from himalaya.kernel_ridge import MultipleKernelRidgeCV
 from himalaya.kernel_ridge import solve_multiple_kernel_ridge_random_search
 
 
@@ -197,3 +198,137 @@ def test_solve_multiple_kernel_ridge_random_search_global_alpha(
     # test that we return a single alpha
     best_alphas = backend.to_numpy(best_alphas)
     assert np.allclose(best_alphas[0], best_alphas)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_multiple_kernel_ridge_float32_with_small_dirichlet_gamma(backend):
+    backend = set_backend(backend)
+    random_state = np.random.RandomState(0)
+    Xs = [
+        backend.asarray(random_state.randn(20, n_features), backend.float32)
+        for n_features in (3, 4)
+    ]
+    Ks = backend.stack([X @ X.T for X in Xs])
+    # Generate Y solely from Xs[1] so the Dirichlet candidate whose first
+    # weight underflows to 0 in float32 (concentration=0.01, random_state=0)
+    # is selected.
+    w = backend.asarray(random_state.randn(4, 2), backend.float32)
+    Y = Xs[1] @ w
+
+    model = MultipleKernelRidgeCV(
+        kernels="precomputed",
+        cv=2,
+        random_state=0,
+        solver_params=dict(
+            n_iter=5, concentration=0.01, progress_bar=False
+        ),
+    ).fit(Ks, Y)
+
+    assert np.isfinite(backend.to_numpy(model.deltas_)).all()
+    assert np.isfinite(backend.to_numpy(model.dual_coef_)).all()
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+@pytest.mark.parametrize(
+    "gamma_dtype, small_gamma",
+    [
+        ("float64", 1e-46),
+        ("float32", np.nextafter(np.float32(0), np.float32(1))),
+    ],
+)
+def test_multiple_kernel_ridge_float32_with_small_explicit_gamma(
+    backend, gamma_dtype, small_gamma
+):
+    backend = set_backend(backend)
+    random_state = np.random.RandomState(1)
+    Xs = [
+        backend.asarray(random_state.randn(20, n_features), backend.float32)
+        for n_features in (3, 4)
+    ]
+    Ks = backend.stack([X @ X.T for X in Xs])
+    Y = backend.asarray(random_state.randn(20, 2), backend.float32)
+    gammas = np.array([[small_gamma, 1.0]], dtype=gamma_dtype)
+    original_gammas = gammas.copy()
+
+    deltas, dual_weights, scores = solve_multiple_kernel_ridge_random_search(
+        Ks,
+        Y,
+        n_iter=gammas,
+        cv=2,
+        return_weights="dual",
+        progress_bar=False,
+    )
+
+    deltas_np = backend.to_numpy(deltas)
+    assert np.isfinite(deltas_np).all()
+    assert np.isfinite(backend.to_numpy(dual_weights)).all()
+    assert np.isfinite(backend.to_numpy(scores)).all()
+    expected_delta = np.log(np.finfo("float32").tiny)
+    assert np.isclose(deltas_np[0], expected_delta).all()
+    assert np.array_equal(gammas, original_gammas)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_multiple_kernel_ridge_float32_small_gamma_with_large_alpha(backend):
+    backend = set_backend(backend)
+    random_state = np.random.RandomState(1)
+    Xs = [
+        backend.asarray(random_state.randn(20, n_features), backend.float32)
+        for n_features in (3, 4)
+    ]
+    Ks = backend.stack([X @ X.T for X in Xs])
+    Y = backend.asarray(random_state.randn(20, 2), backend.float32)
+    gammas = np.array([[0.0, 1.0]], dtype="float32")
+    alpha = 1e8
+
+    deltas, dual_weights, scores = solve_multiple_kernel_ridge_random_search(
+        Ks,
+        Y,
+        n_iter=gammas,
+        alphas=alpha,
+        cv=2,
+        return_weights="dual",
+        progress_bar=False,
+    )
+
+    deltas_np = backend.to_numpy(deltas)
+    assert np.isfinite(deltas_np).all()
+    assert np.isfinite(backend.to_numpy(dual_weights)).all()
+    assert np.isfinite(backend.to_numpy(scores)).all()
+    expected_delta = np.log(np.finfo("float32").tiny) - np.log(alpha)
+    assert np.isclose(deltas_np[0], expected_delta, rtol=1e-5).all()
+
+
+def test_multiple_kernel_ridge_clamps_using_post_cast_dtype(monkeypatch):
+    # Simulate a backend like torch_mps that automatically downcasts float64
+    # inputs to float32 inside backend.asarray.
+    backend = set_backend("numpy")
+    orig_asarray = backend.asarray
+
+    def downcasting_asarray(a, dtype=None, order=None, device=None):
+        if dtype is not None and np.dtype(dtype) == np.float64:
+            dtype = np.float32
+        return orig_asarray(a, dtype=dtype, order=order, device=device)
+
+    monkeypatch.setattr(backend, "asarray", downcasting_asarray)
+
+    random_state = np.random.RandomState(1)
+    Xs = [random_state.randn(20, n_features) for n_features in (3, 4)]
+    Ks = np.stack([X @ X.T for X in Xs])
+    Y = random_state.randn(20, 2)
+    gammas = np.array([[1e-46, 1.0]], dtype="float64")
+
+    deltas, dual_weights, scores = solve_multiple_kernel_ridge_random_search(
+        Ks,
+        Y,
+        n_iter=gammas,
+        cv=2,
+        return_weights="dual",
+        progress_bar=False,
+    )
+
+    assert np.isfinite(deltas).all()
+    assert np.isfinite(dual_weights).all()
+    assert np.isfinite(scores).all()
+    expected_delta = np.log(np.finfo("float32").tiny)
+    assert np.isclose(deltas[0], expected_delta).all()
