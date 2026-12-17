@@ -209,34 +209,42 @@ def solve_group_ridge_random_search(
     scores = backend.zeros_like(gammas,
                                 shape=(n_splits, len(alphas), n_targets))
 
-    def _scale_features(gamma_vec):
+    def _set_feature_scales(gamma_vec):
         sqrt_g = backend.sqrt(gamma_vec)
         for kk in range(n_spaces):
             feature_scales[slices[kk]] = sqrt_g[kk]
-        return X_raw * feature_scales
+
+    def _scaled_rows(rows):
+        # Copy and scale only the rows of one fold, so that no full scaled
+        # copy of X_raw is kept on the device during cross-validation.
+        if isinstance(rows, tuple):
+            s1, s2 = rows
+            X_rows = backend.concatenate([X_raw[s1], X_raw[s2]], 0)
+        elif isinstance(rows, slice):
+            return X_raw[rows] * feature_scales
+        else:
+            X_rows = X_raw[rows]  # advanced indexing returns a copy
+        X_rows *= feature_scales
+        return X_rows
 
     for ii, gamma in enumerate(
             bar(gammas, '%d random sampling with cv' % len(gammas),
                 use_it=progress_bar)):
 
-        X_ = _scale_features(gamma)
+        _set_feature_scales(gamma)
 
         if jitter_alphas:
             noise = backend.asarray_like(random_generator.rand(), alphas)
             alphas = given_alphas * (10 ** (noise - 0.5))
 
         for jj, (train_dev, test_dev, train_y, test_y) in enumerate(splits):
-            if isinstance(train_dev, tuple):
-                s1, s2 = train_dev
-                Xtrain = backend.concatenate([X_[s1], X_[s2]], 0)
-            else:
-                Xtrain = X_[train_dev]
-            Xtest = X_[test_dev]
+            Xtrain = _scaled_rows(train_dev)
+            Xtest = _scaled_rows(test_dev)
 
             if fit_intercept:
                 Xtrain_mean = Xtrain.mean(0)
-                Xtrain = Xtrain - Xtrain_mean
-                Xtest = Xtest - Xtrain_mean
+                Xtrain -= Xtrain_mean
+                Xtest -= Xtrain_mean
 
             U, eigenvalues, Vt = backend.svd(Xtrain, full_matrices=False)
             C = backend.matmul(Xtest, Vt.T)
@@ -271,7 +279,7 @@ def solve_group_ridge_random_search(
             best_alphas[mask] = alphas[alphas_argmax[mask]]
             best_gamma_indices[backend.to_numpy(mask)] = ii
 
-        del X_, mask
+        del mask
     del scores
 
     # Refit primal weights on the entire dataset once per winning gamma.
@@ -287,7 +295,8 @@ def solve_group_ridge_random_search(
                                     if Y_in_cpu else target_indices_dev)
                 alphas_ii = best_alphas[target_indices_dev]
 
-                X_ = _scale_features(gamma)
+                _set_feature_scales(gamma)
+                X_ = X_raw * feature_scales
                 U, s, Vt = backend.svd(X_, full_matrices=False)
                 del X_
                 s2 = s ** 2

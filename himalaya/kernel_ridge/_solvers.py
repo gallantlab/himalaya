@@ -730,13 +730,15 @@ def solve_kernel_ridge_eigenvalues(K, Y, alpha=1., method="eigh",
     fit_intercept : boolean
         Whether to fit an intercept. If False, K should be centered
         (see KernelCenterer), and Y must be zero-mean over samples.
-    negative_eigenvalues : str in {"nan", "error", "zeros"}
+    negative_eigenvalues : str in {"nan", "error", "zeros", "ignore"}
         If the decomposition leads to negative eigenvalues (wrongly emerging
-        from float32 errors):
+        from float32 errors, or from an indefinite kernel such as sigmoid):
         - "error" raises an error.
         - "zeros" replaces them with zeros.
         - "nan" returns nans if the regularization does not compensate
         twice the smallest negative value, else it ignores the problem.
+        - "ignore" keeps them as they are, which gives the direct solution
+        (K + alpha * I)^-1 @ Y.
     n_targets_batch : int or None
         Size of the batch for over targets during cross-validation.
         Used for memory reasons. If None, uses all n_targets at once.
@@ -788,6 +790,9 @@ def solve_kernel_ridge_eigenvalues(K, Y, alpha=1., method="eigh",
 
         elif negative_eigenvalues == "zeros":
             eigenvalues = backend.clip(eigenvalues, 0, None)
+
+        elif negative_eigenvalues == "ignore":
+            pass
 
         elif negative_eigenvalues == "error":
             raise RuntimeError(
