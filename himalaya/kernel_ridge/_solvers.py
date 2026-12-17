@@ -717,36 +717,42 @@ def _svd_symmetric_eigen(K_g):
     signs[uv < 0] = -1
     eigenvalues = signs * S
 
-    # Handle the rare degenerate case where +sigma and -sigma share a singular
-    # value subspace (so |u_k^T v_k| < 1 on a non-zero singular value).
+    # Handle the degenerate case where +sigma and -sigma share (or nearly
+    # share) a singular value subspace so ||S_k * (u_k - signs_k * v_k)||_2
+    # exceeds machine precision. Project K_g onto each contiguous cluster of
+    # close singular values and diagonalize the small symmetric block directly.
     S_np = backend.to_numpy(S)
+    n = K_g.shape[0]
     eps = np.finfo(S_np.dtype).eps
-    pos_tol = K_g.shape[0] * eps * (float(S_np[0]) if S_np.size else 1.0)
-    mixed = (S > pos_tol) & (backend.abs(uv) < 0.99)
+    s_max = float(S_np[0]) if S_np.size else 0.0
+    vec_diff = backend.sqrt(backend.sum((U - signs[None, :] * V) ** 2, axis=0))
+    res_tol = 4.0 * np.sqrt(max(n, 1)) * eps * s_max
+    mixed = (S * vec_diff) > res_tol
     if backend.any(mixed):
         mixed_np = backend.to_numpy(mixed)
         U = backend.copy(U)
         eigenvalues = backend.copy(eigenvalues)
-        device = getattr(K_g, "device", None)
-        used = np.zeros(len(S_np), dtype=bool)
+        pos_tol = n * eps * s_max
+        gaps = (S_np[:-1] - S_np[1:]) <= (1e-2 * S_np[:-1] + pos_tol)
+        visited = np.zeros(len(S_np), dtype=bool)
         for ii in np.flatnonzero(mixed_np):
-            if used[ii]:
+            if visited[ii]:
                 continue
-            tie = np.abs(S_np - S_np[ii]) <= 1e-4 * S_np[ii]
-            used |= tie
-            sub_np = np.flatnonzero(tie)
-            sub_dev = backend.to_gpu(backend.asarray(sub_np), device=device)
-            U_sub = U[:, sub_dev]
-            V_sub = V[:, sub_dev]
-            Q = 0.5 * (
-                backend.matmul(backend.transpose(U_sub), V_sub)
-                + backend.matmul(backend.transpose(V_sub), U_sub)
-            )
-            ev_q, W = backend.eigh(Q)
-            q_signs = backend.ones_like(ev_q)
-            q_signs[ev_q < 0] = -1
-            U[:, sub_dev] = backend.matmul(U_sub, W)
-            eigenvalues[sub_dev] = q_signs * S[sub_dev]
+            start = int(ii)
+            while start > 0 and gaps[start - 1]:
+                start -= 1
+            end = int(ii) + 1
+            while end < len(S_np) and gaps[end - 1]:
+                end += 1
+            visited[start:end] = True
+            sub = slice(start, end)
+            U_sub = U[:, sub]
+            K_sub = backend.matmul(
+                backend.transpose(U_sub), backend.matmul(K_g, U_sub))
+            K_sub = 0.5 * (K_sub + backend.transpose(K_sub))
+            ev_sub, W = backend.eigh(K_sub)
+            U[:, sub] = backend.matmul(U_sub, W)
+            eigenvalues[sub] = ev_sub
 
     return U, eigenvalues, backend.transpose(U)
 
@@ -776,7 +782,7 @@ def _solve_decomposed_kernel_batch(U, eigenvalues, Vt, min_ev, Y_batch,
         ev_np = backend.to_numpy(eigenvalues)
         eps = np.finfo(ev_np.dtype).eps
         max_abs_ev = float(np.max(np.abs(ev_np))) if ev_np.size else 0.0
-        tol_ev = eigenvalues.shape[0] * eps * max(max_abs_ev, 1.0)
+        tol_ev = eigenvalues.shape[0] * eps * max_abs_ev
         zero_ev_np = np.abs(ev_np) <= tol_ev
         zero_ev = backend.abs(eigenvalues) <= tol_ev
 

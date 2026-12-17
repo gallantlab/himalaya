@@ -937,7 +937,9 @@ def test_weighted_kernel_ridge_eigenvalues_vs_iterative_parity(
         for n_feat in (35, 45)
     ]
     Ks = backend.stack([backend.matmul(X, X.T) for X in Xs])
-    Y = backend.asarray(rng.randn(n_samples, n_targets), backend.float64)
+    Y_np = rng.randn(n_samples, n_targets)
+    Y_np -= Y_np.mean(0)
+    Y = backend.asarray(Y_np, backend.float64)
 
     if precomputed:
         X_in = Ks
@@ -1082,8 +1084,10 @@ def test_weighted_kernel_ridge_eigenvalues_refit_from_mkr_cv_parity(
         mkr.score(Ks_test, Y_test), decimal=decimal)
 
 
+@pytest.mark.parametrize('method', ['eigh', 'svd'])
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
-def test_weighted_kernel_ridge_eigenvalues_float32_with_float64_alpha(backend):
+def test_weighted_kernel_ridge_eigenvalues_float32_with_float64_alpha(
+        backend, method):
     backend = set_backend(backend)
     rng = np.random.RandomState(13)
     n_samples, n_targets = 20, 5
@@ -1094,22 +1098,23 @@ def test_weighted_kernel_ridge_eigenvalues_float32_with_float64_alpha(backend):
     Ks_float32 = backend.stack([X @ X.T for X in Xs])
     Y_float32 = backend.asarray(
         rng.randn(n_samples, n_targets).astype(np.float32))
-    deltas_float32 = backend.asarray(
+    deltas_2d = backend.asarray(
         rng.uniform(-1.0, 1.0, size=(2, n_targets)).astype(np.float32))
     alpha_float64 = np.logspace(-1, 2, n_targets)  # float64 numpy array
 
-    wkr_eig = WeightedKernelRidge(
-        alpha=alpha_float64, deltas=deltas_float32, solver="eigenvalues",
-        kernels="precomputed",
-    ).fit(Ks_float32, Y_float32)
+    for deltas_in in ("zeros", deltas_2d):
+        wkr_eig = WeightedKernelRidge(
+            alpha=alpha_float64, deltas=deltas_in, solver="eigenvalues",
+            kernels="precomputed", solver_params=dict(method=method),
+        ).fit(Ks_float32, Y_float32)
 
-    wkr_cg = WeightedKernelRidge(
-        alpha=alpha_float64, deltas=deltas_float32,
-        solver="conjugate_gradient", kernels="precomputed",
-        solver_params=dict(max_iter=3000, tol=1e-6),
-    ).fit(Ks_float32, Y_float32)
+        wkr_cg = WeightedKernelRidge(
+            alpha=alpha_float64, deltas=deltas_in,
+            solver="conjugate_gradient", kernels="precomputed",
+            solver_params=dict(max_iter=3000, tol=1e-6),
+        ).fit(Ks_float32, Y_float32)
 
-    assert_array_almost_equal(
-        wkr_eig.dual_coef_, wkr_cg.dual_coef_, decimal=3)
-    assert_array_almost_equal(
-        wkr_eig.predict(Ks_float32), wkr_cg.predict(Ks_float32), decimal=3)
+        assert_array_almost_equal(
+            wkr_eig.dual_coef_, wkr_cg.dual_coef_, decimal=3)
+        assert_array_almost_equal(
+            wkr_eig.predict(Ks_float32), wkr_cg.predict(Ks_float32), decimal=3)

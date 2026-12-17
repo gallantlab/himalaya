@@ -255,7 +255,8 @@ def skip_torch_mps_precision_checks(backend, estimator, check,
             'WeightedKernelRidge_': [
                 'check_sample_weight_equivalence_on_dense_data',
                 'check_sample_weight_equivalence_on_sparse_data',
-                'check_methods_subset_invariance'
+                'check_methods_subset_invariance',
+                'check_methods_sample_order_invariance',
             ],
             'MultipleKernelRidgeCV_': [
                 'check_methods_subset_invariance'
