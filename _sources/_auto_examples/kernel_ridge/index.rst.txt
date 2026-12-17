@@ -6,6 +6,10 @@ Kernel ridge
 ------------
 
 
+.. raw:: html
+
+  <div id='sg-tag-list' class='sphx-glr-tag-list'></div>
+
 
 .. raw:: html
 
@@ -22,7 +26,7 @@ Kernel ridge
   .. image:: /_auto_examples/kernel_ridge/images/thumb/sphx_glr_plot_kernel_ridge_thumb.png
     :alt:
 
-  :ref:`sphx_glr__auto_examples_kernel_ridge_plot_kernel_ridge.py`
+  :doc:`/_auto_examples/kernel_ridge/plot_kernel_ridge`
 
 .. raw:: html
 
@@ -39,7 +43,7 @@ Kernel ridge
   .. image:: /_auto_examples/kernel_ridge/images/thumb/sphx_glr_plot_kernel_ridge_cv_thumb.png
     :alt:
 
-  :ref:`sphx_glr__auto_examples_kernel_ridge_plot_kernel_ridge_cv.py`
+  :doc:`/_auto_examples/kernel_ridge/plot_kernel_ridge_cv`
 
 .. raw:: html
 
@@ -56,7 +60,7 @@ Kernel ridge
   .. image:: /_auto_examples/kernel_ridge/images/thumb/sphx_glr_plot_model_on_gpu.py_thumb.png
     :alt:
 
-  :ref:`sphx_glr__auto_examples_kernel_ridge_plot_model_on_gpu.py.py`
+  :doc:`/_auto_examples/kernel_ridge/plot_model_on_gpu.py`
 
 .. raw:: html
 

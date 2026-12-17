@@ -77,7 +77,7 @@ over cross-validation.
 .. raw:: html
 
     <div class="output_subarea output_html rendered_html output_result">
-    <style>#sk-container-id-1 {
+    <style>.sk-global {
       /* Definition of color scheme common for light and dark mode */
       --sklearn-color-text: #000;
       --sklearn-color-text-muted: #666;
@@ -92,43 +92,51 @@ over cross-validation.
       --sklearn-color-fitted-level-1: #d4ebff;
       --sklearn-color-fitted-level-2: #b3dbfd;
       --sklearn-color-fitted-level-3: cornflowerblue;
-
-      /* Specific color for light theme */
-      --sklearn-color-text-on-default-background: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, black)));
-      --sklearn-color-background: var(--sg-background-color, var(--theme-background, var(--jp-layout-color0, white)));
-      --sklearn-color-border-box: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, black)));
-      --sklearn-color-icon: #696969;
-
-      @media (prefers-color-scheme: dark) {
-        /* Redefinition of color scheme for dark theme */
-        --sklearn-color-text-on-default-background: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, white)));
-        --sklearn-color-background: var(--sg-background-color, var(--theme-background, var(--jp-layout-color0, #111)));
-        --sklearn-color-border-box: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, white)));
-        --sklearn-color-icon: #878787;
-      }
+      /* Chosen to keep at least 3:1 contrast (WCAG 1.4.11) against every
+      background (in both light and dark themes). */
+      --sklearn-color-focus: #8f3ce0;
     }
 
-    #sk-container-id-1 {
+    .sk-global.light {
+      /* Specific color for light theme */
+      --sklearn-color-text-on-default-background: black;
+      --sklearn-color-background: white;
+      --sklearn-color-border-box: black;
+      --sklearn-color-icon: #696969;
+    }
+
+    .sk-global.dark {
+      --sklearn-color-text-on-default-background: white;
+      --sklearn-color-background: #111;
+      --sklearn-color-border-box: white;
+      --sklearn-color-icon: #878787;
+    }
+
+    .sk-global {
       color: var(--sklearn-color-text);
     }
 
-    #sk-container-id-1 pre {
+    .sk-global pre {
       padding: 0;
     }
 
-    #sk-container-id-1 input.sk-hidden--visually {
-      border: 0;
-      clip: rect(1px 1px 1px 1px);
-      clip: rect(1px, 1px, 1px, 1px);
-      height: 1px;
-      margin: -1px;
-      overflow: hidden;
-      padding: 0;
-      position: absolute;
-      width: 1px;
+    /* The first selector is the scrollable container itself which is focusable. */
+    .sk-global:focus-visible,
+    .sk-global :focus-visible {
+      outline: 2px solid var(--sklearn-color-focus);
+      outline-offset: -2px;
+      border-radius: 0.25em;
     }
 
-    #sk-container-id-1 div.sk-dashed-wrapped {
+    /* Focus ring sits outside copy-paste icon.
+       The outline is repeated because notebooks sets it. We need
+       a more specific selector than the generic rule above. */
+    .sk-global .copy-paste-icon:focus-visible {
+        outline: 2px solid var(--sklearn-color-focus);
+        outline-offset: 2px;
+    }
+
+    .sk-global div.sk-dashed-wrapped {
       border: 1px dashed var(--sklearn-color-line);
       margin: 0 0.4em 0.5em 0.4em;
       box-sizing: border-box;
@@ -136,7 +144,7 @@ over cross-validation.
       background-color: var(--sklearn-color-background);
     }
 
-    #sk-container-id-1 div.sk-container {
+    .sk-global div.sk-container {
       /* jupyter's `normalize.less` sets `[hidden] { display: none; }`
          but bootstrap.min.css set `[hidden] { display: none !important; }`
          so we also need the `!important` here to be able to override the
@@ -146,7 +154,7 @@ over cross-validation.
       position: relative;
     }
 
-    #sk-container-id-1 div.sk-text-repr-fallback {
+    .sk-global div.sk-text-repr-fallback {
       display: none;
     }
 
@@ -162,14 +170,14 @@ over cross-validation.
 
     /* Parallel-specific style estimator block */
 
-    #sk-container-id-1 div.sk-parallel-item::after {
+    .sk-global div.sk-parallel-item::after {
       content: "";
       width: 100%;
       border-bottom: 2px solid var(--sklearn-color-text-on-default-background);
       flex-grow: 1;
     }
 
-    #sk-container-id-1 div.sk-parallel {
+    .sk-global div.sk-parallel {
       display: flex;
       align-items: stretch;
       justify-content: center;
@@ -177,28 +185,28 @@ over cross-validation.
       position: relative;
     }
 
-    #sk-container-id-1 div.sk-parallel-item {
+    .sk-global div.sk-parallel-item {
       display: flex;
       flex-direction: column;
     }
 
-    #sk-container-id-1 div.sk-parallel-item:first-child::after {
+    .sk-global div.sk-parallel-item:first-child::after {
       align-self: flex-end;
       width: 50%;
     }
 
-    #sk-container-id-1 div.sk-parallel-item:last-child::after {
+    .sk-global div.sk-parallel-item:last-child::after {
       align-self: flex-start;
       width: 50%;
     }
 
-    #sk-container-id-1 div.sk-parallel-item:only-child::after {
+    .sk-global div.sk-parallel-item:only-child::after {
       width: 0;
     }
 
     /* Serial-specific style estimator block */
 
-    #sk-container-id-1 div.sk-serial {
+    .sk-global div.sk-serial {
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -216,61 +224,66 @@ over cross-validation.
 
     /* Pipeline and ColumnTransformer style (default) */
 
-    #sk-container-id-1 div.sk-toggleable {
+    .sk-global div.sk-toggleable {
       /* Default theme specific background. It is overwritten whether we have a
       specific estimator or a Pipeline/ColumnTransformer */
       background-color: var(--sklearn-color-background);
     }
 
     /* Toggleable label */
-    #sk-container-id-1 label.sk-toggleable__label {
+    .sk-global summary.sk-toggleable__label {
       cursor: pointer;
-      display: flex;
+      text-align: center;
       width: 100%;
       margin-bottom: 0;
       padding: 0.5em;
       box-sizing: border-box;
-      text-align: center;
-      align-items: start;
-      justify-content: space-between;
-      gap: 0.5em;
     }
 
-    #sk-container-id-1 label.sk-toggleable__label .caption {
+    .sk-global summary::marker {
+      color: var(--sklearn-color-icon)
+    }
+
+    .sk-global summary.sk-toggleable__label--no-marker {
+      list-style: none;
+    }
+
+    /* Lay out the label content (name + doc link) in a row next to the marker. */
+    .sk-global summary.sk-toggleable__label .sk-toggleable__label-content {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5em;
+      margin-left: 0.5em;
+    }
+
+    /* Stack the estimator name/caption with flex, since they are spans.
+      <summary> only accepts phrasing content */
+    .sk-global summary.sk-toggleable__label .sk-toggleable__label-name {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sk-global summary.sk-toggleable__label .caption {
       font-size: 0.6rem;
       font-weight: lighter;
       color: var(--sklearn-color-text-muted);
     }
 
-    #sk-container-id-1 label.sk-toggleable__label-arrow:before {
-      /* Arrow on the left of the label */
-      content: "▸";
-      float: left;
-      margin-right: 0.25em;
-      color: var(--sklearn-color-icon);
-    }
-
-    #sk-container-id-1 label.sk-toggleable__label-arrow:hover:before {
-      color: var(--sklearn-color-text);
-    }
-
     /* Toggleable content - dropdown */
 
-    #sk-container-id-1 div.sk-toggleable__content {
-      max-height: 0;
-      max-width: 0;
-      overflow: hidden;
+    .sk-global div.sk-toggleable__content {
+      display: none;
       text-align: left;
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-0);
     }
 
-    #sk-container-id-1 div.sk-toggleable__content.fitted {
+    .sk-global div.sk-toggleable__content.fitted {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-0);
     }
 
-    #sk-container-id-1 div.sk-toggleable__content pre {
+    .sk-global div.sk-toggleable__content pre {
       margin: 0.2em;
       border-radius: 0.25em;
       color: var(--sklearn-color-text);
@@ -278,79 +291,70 @@ over cross-validation.
       background-color: var(--sklearn-color-unfitted-level-0);
     }
 
-    #sk-container-id-1 div.sk-toggleable__content.fitted pre {
+    .sk-global div.sk-toggleable__content.fitted pre {
       /* unfitted */
       background-color: var(--sklearn-color-fitted-level-0);
     }
 
-    #sk-container-id-1 input.sk-toggleable__control:checked~div.sk-toggleable__content {
+    .sk-global details[open] > div.sk-toggleable__content {
       /* Expand drop-down */
-      max-height: 200px;
-      max-width: 100%;
-      overflow: auto;
-    }
-
-    #sk-container-id-1 input.sk-toggleable__control:checked~label.sk-toggleable__label-arrow:before {
-      content: "▾";
+      display: block;
+      width: 100%;
+      overflow: visible;
     }
 
     /* Pipeline/ColumnTransformer-specific style */
 
-    #sk-container-id-1 div.sk-label input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-label details[open] > summary.sk-toggleable__label {
       color: var(--sklearn-color-text);
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
-    #sk-container-id-1 div.sk-label.fitted input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-label.fitted details[open] > summary.sk-toggleable__label {
       background-color: var(--sklearn-color-fitted-level-2);
     }
 
     /* Estimator-specific style */
 
     /* Colorize estimator box */
-    #sk-container-id-1 div.sk-estimator input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-estimator details[open] > summary.sk-toggleable__label {
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
-    #sk-container-id-1 div.sk-estimator.fitted input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-estimator.fitted details[open] > summary.sk-toggleable__label {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-2);
     }
 
-    #sk-container-id-1 div.sk-label label.sk-toggleable__label,
-    #sk-container-id-1 div.sk-label label {
+    /* Estimator label */
+    .sk-global div.sk-label summary.sk-toggleable__label,
+    .sk-global div.sk-label label {
       /* The background is the default theme color */
       color: var(--sklearn-color-text-on-default-background);
+      font-family: monospace;
+      font-weight: bold;
+      line-height: 1.2em;
     }
 
     /* On hover, darken the color of the background */
-    #sk-container-id-1 div.sk-label:hover label.sk-toggleable__label {
+    .sk-global div.sk-label:hover summary.sk-toggleable__label {
       color: var(--sklearn-color-text);
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
     /* Label box, darken color on hover, fitted */
-    #sk-container-id-1 div.sk-label.fitted:hover label.sk-toggleable__label.fitted {
+    .sk-global div.sk-label.fitted:hover summary.sk-toggleable__label.fitted {
       color: var(--sklearn-color-text);
       background-color: var(--sklearn-color-fitted-level-2);
     }
 
-    /* Estimator label */
-
-    #sk-container-id-1 div.sk-label label {
-      font-family: monospace;
-      font-weight: bold;
-      display: inline-block;
-      line-height: 1.2em;
-    }
-
-    #sk-container-id-1 div.sk-label-container {
+    .sk-global div.sk-label-container {
       text-align: center;
     }
 
     /* Estimator-specific */
-    #sk-container-id-1 div.sk-estimator {
+    .sk-global div.sk-estimator {
       font-family: monospace;
       border: 1px dotted var(--sklearn-color-border-box);
       border-radius: 0.25em;
@@ -360,18 +364,18 @@ over cross-validation.
       background-color: var(--sklearn-color-unfitted-level-0);
     }
 
-    #sk-container-id-1 div.sk-estimator.fitted {
+    .sk-global div.sk-estimator.fitted {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-0);
     }
 
     /* on hover */
-    #sk-container-id-1 div.sk-estimator:hover {
+    .sk-global div.sk-estimator:hover {
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
-    #sk-container-id-1 div.sk-estimator.fitted:hover {
+    .sk-global div.sk-estimator.fitted:hover {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-2);
     }
@@ -387,7 +391,7 @@ over cross-validation.
       font-size: smaller;
       line-height: 1em;
       font-family: monospace;
-      background-color: var(--sklearn-color-background);
+      background-color: var(--sklearn-color-unfitted-level-0);
       border-radius: 1em;
       height: 1em;
       width: 1em;
@@ -395,36 +399,39 @@ over cross-validation.
       margin-left: 0.5em;
       text-align: center;
       /* unfitted */
-      border: var(--sklearn-color-unfitted-level-1) 1pt solid;
-      color: var(--sklearn-color-unfitted-level-1);
+      border: var(--sklearn-color-unfitted-level-3) 1pt solid;
+      color: var(--sklearn-color-text);
     }
 
     .sk-estimator-doc-link.fitted,
     a:link.sk-estimator-doc-link.fitted,
     a:visited.sk-estimator-doc-link.fitted {
       /* fitted */
-      border: var(--sklearn-color-fitted-level-1) 1pt solid;
-      color: var(--sklearn-color-fitted-level-1);
+      background-color: var(--sklearn-color-fitted-level-0);
+      border: var(--sklearn-color-fitted-level-3) 1pt solid;
+      color: var(--sklearn-color-text);
     }
 
-    /* On hover */
+    /* On hover.
+       The descendant selectors are needed to outrank `a:link.sk-estimator-doc-link`
+       above, which is more specific than a bare `.sk-estimator-doc-link:hover`. */
     div.sk-estimator:hover .sk-estimator-doc-link:hover,
     .sk-estimator-doc-link:hover,
-    div.sk-label-container:hover .sk-estimator-doc-link:hover,
-    .sk-estimator-doc-link:hover {
+    div.sk-label-container:hover .sk-estimator-doc-link:hover {
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-3);
-      color: var(--sklearn-color-background);
+      border: var(--sklearn-color-fitted-level-0) 1pt solid;
+      color: var(--sklearn-color-unfitted-level-0);
       text-decoration: none;
     }
 
     div.sk-estimator.fitted:hover .sk-estimator-doc-link.fitted:hover,
     .sk-estimator-doc-link.fitted:hover,
-    div.sk-label-container:hover .sk-estimator-doc-link.fitted:hover,
-    .sk-estimator-doc-link.fitted:hover {
+    div.sk-label-container:hover .sk-estimator-doc-link.fitted:hover {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-3);
-      color: var(--sklearn-color-background);
+      border: var(--sklearn-color-fitted-level-0) 1pt solid;
+      color: var(--sklearn-color-fitted-level-0);
       text-decoration: none;
     }
 
@@ -453,48 +460,1116 @@ over cross-validation.
       border: var(--sklearn-color-fitted-level-3);
     }
 
-    .sk-estimator-doc-link:hover span {
+    .sk-estimator-doc-link:hover span,
+    .sk-estimator-doc-link:focus-visible span {
       display: block;
     }
 
-    /* "?"-specific style due to the `<a>` HTML tag */
+    /* Focus ring round and outside of the small circular icon */
+    .sk-global .sk-estimator-doc-link:focus-visible {
+      border-radius: 1em;
+      outline-offset: 1px;
+    }
 
-    #sk-container-id-1 a.estimator_doc_link {
-      float: right;
-      font-size: 1rem;
-      line-height: 1em;
+    .sk-top-container.sk-global {
+      /* pydata-sphinx-theme hides overflow, so scrolling is disabled.
+       We need to set it to !important and add tabindex="0" in the HTML
+       to allow keyboard-only users to navigate the display. */
+      overflow-x: scroll !important;
+      max-width: 100%;
+    }
+
+    .estimator-table {
+        font-family: monospace;
+    }
+
+    .estimator-table summary {
+        padding: .5rem;
+        cursor: pointer;
+    }
+
+    .estimator-table summary::marker {
+        font-size: 0.7rem;
+    }
+
+    .estimator-table details[open] {
+        padding-left: 0.1rem;
+        padding-right: 0.1rem;
+        padding-bottom: 0.3rem;
+    }
+
+    .estimator-table .parameters-table {
+        margin-left: auto !important;
+        margin-right: auto !important;
+        margin-top: 0;
+    }
+
+    .estimator-table .parameters-table tr:nth-child(odd) {
+        background-color: #fff;
+    }
+
+    .estimator-table .parameters-table tr:nth-child(even) {
+        background-color: #f6f6f6;
+    }
+
+    .estimator-table .parameters-table tr:hover td {
+        background-color: #e0e0e0;
+    }
+
+    .estimator-table table :is(td, th) {
+        border: 1px solid rgba(106, 105, 104, 0.232);
+    }
+
+    /*
+        `table td`is set in notebook with right text-align.
+        We need to overwrite it.
+        Padding added here so params without a doc link look like params
+        with a link.
+    */
+    .estimator-table table td.param {
+        text-align: left;
+        position: relative;
+        padding: .5em;
+    }
+
+    /*
+        When the cell holds a link, the link brings its own padding
+    */
+    .estimator-table table td.param:has(a.param-doc-link) {
+        padding: 0;
+    }
+
+    .user-set td {
+        color:rgb(255, 94, 0);
+        text-align: left !important;
+    }
+
+    .user-set td.value {
+        color:rgb(255, 94, 0);
+        background-color: transparent;
+    }
+
+    .default td, .estimator-table th {
+        color: black;
+        text-align: left !important;
+    }
+
+    td.fitted-att-type {
+        white-space: preserve nowrap;
+    }
+
+    /*
+        Styles for parameter documentation links
+        We need styling for visited so jupyter doesn't overwrite it
+    */
+    a.param-doc-link,
+    a.param-doc-link:link,
+    a.param-doc-link:visited {
+        text-decoration: underline dashed;
+        text-underline-offset: .3em;
+        color: inherit;
+        display: block;
+        padding: .5em;
+    }
+
+    /* "hack" to make the entire area of the cell containing the link clickable */
+    a.param-doc-link::before {
+        position: absolute;
+        content: "";
+        inset: 0;
+    }
+
+    .param-doc-description {
+        display: none;
+        position: absolute;
+        z-index: 9999;
+        left: 0;
+        padding: .5ex;
+        margin-left: 1.5em;
+        color: var(--sklearn-color-text);
+        box-shadow: .3em .3em .4em #999;
+        width: max-content;
+        text-align: left;
+        max-height: 10em;
+        overflow-y: auto;
+
+        /* unfitted */
+        background: var(--sklearn-color-unfitted-level-0);
+        border: thin solid var(--sklearn-color-unfitted-level-3);
+    }
+
+    @supports(position-area: center right) {
+        .param-doc-description {
+        position-area: center right;
+        position: fixed;
+        margin-left: 0;
+        }
+    }
+
+    /* Fitted state for parameter tooltips */
+    .fitted .param-doc-description {
+        /* fitted */
+        background: var(--sklearn-color-fitted-level-0);
+        border: thin solid var(--sklearn-color-fitted-level-3);
+    }
+
+    /* The tooltip is shown on hover and when the link takes keyboard focus. */
+    .param-doc-link:hover .param-doc-description,
+    .param-doc-link:focus .param-doc-description {
+        display: block;
+    }
+
+    .copy-paste-icon {
+        background-image: url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0NDggNTEyIj48IS0tIUZvbnQgQXdlc29tZSBGcmVlIDYuNy4yIGJ5IEBmb250YXdlc29tZSAtIGh0dHBzOi8vZm9udGF3ZXNvbWUuY29tIExpY2Vuc2UgLSBodHRwczovL2ZvbnRhd2Vzb21lLmNvbS9saWNlbnNlL2ZyZWUgQ29weXJpZ2h0IDIwMjUgRm9udGljb25zLCBJbmMuLS0+PHBhdGggZD0iTTIwOCAwTDMzMi4xIDBjMTIuNyAwIDI0LjkgNS4xIDMzLjkgMTQuMWw2Ny45IDY3LjljOSA5IDE0LjEgMjEuMiAxNC4xIDMzLjlMNDQ4IDMzNmMwIDI2LjUtMjEuNSA0OC00OCA0OGwtMTkyIDBjLTI2LjUgMC00OC0yMS41LTQ4LTQ4bDAtMjg4YzAtMjYuNSAyMS41LTQ4IDQ4LTQ4ek00OCAxMjhsODAgMCAwIDY0LTY0IDAgMCAyNTYgMTkyIDAgMC0zMiA2NCAwIDAgNDhjMCAyNi41LTIxLjUgNDgtNDggNDhMNDggNTEyYy0yNi41IDAtNDgtMjEuNS00OC00OEwwIDE3NmMwLTI2LjUgMjEuNS00OCA0OC00OHoiLz48L3N2Zz4=);
+        background-repeat: no-repeat;
+        background-size: 14px 14px;
+        background-position: 0;
+        display: inline-block;
+        width: 14px;
+        height: 14px;
+        cursor: pointer;
+        border: none;
+        padding: 0;
+        background-color: transparent;
+    }
+
+    .features {
       font-family: monospace;
-      background-color: var(--sklearn-color-background);
-      border-radius: 1rem;
-      height: 1rem;
-      width: 1rem;
-      text-decoration: none;
-      /* unfitted */
-      color: var(--sklearn-color-unfitted-level-1);
-      border: var(--sklearn-color-unfitted-level-1) 1pt solid;
+      background-color: var(--sklearn-color-unfitted-level-0);
+      border: 1px dotted var(--sklearn-color-border-box);
+      border-radius: .20em;
+      margin-bottom: 0.5em;
+      font-size: inherit; /* Needed for jupyter */
     }
 
-    #sk-container-id-1 a.estimator_doc_link.fitted {
-      /* fitted */
-      border: var(--sklearn-color-fitted-level-1) 1pt solid;
-      color: var(--sklearn-color-fitted-level-1);
+    .features.fitted {
+      background-color: var(--sklearn-color-fitted-level-0);
     }
 
-    /* On hover */
-    #sk-container-id-1 a.estimator_doc_link:hover {
-      /* unfitted */
-      background-color: var(--sklearn-color-unfitted-level-3);
-      color: var(--sklearn-color-background);
-      text-decoration: none;
+    .features summary {
+      cursor: pointer;
+      margin-bottom: 0;
+      text-align: center;
+      padding: .25em;
     }
 
-    #sk-container-id-1 a.estimator_doc_link.fitted:hover {
-      /* fitted */
-      background-color: var(--sklearn-color-fitted-level-3);
+    .features summary .features-summary-content {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5em;
     }
-    </style><div id="sk-container-id-1" class="sk-top-container"><div class="sk-text-repr-fallback"><pre>GridSearchCV(estimator=KernelRidge(),
-                 param_grid={&#x27;alpha&#x27;: array([1.e-02, 1.e-01, 1.e+00, 1.e+01, 1.e+02])})</pre><b>In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. <br />On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.</b></div><div class="sk-container" hidden><div class="sk-item sk-dashed-wrapped"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-1" type="checkbox" ><label for="sk-estimator-id-1" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>GridSearchCV</div></div><div><a class="sk-estimator-doc-link fitted" rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.6/modules/generated/sklearn.model_selection.GridSearchCV.html">?<span>Documentation for GridSearchCV</span></a><span class="sk-estimator-doc-link fitted">i<span>Fitted</span></span></div></label><div class="sk-toggleable__content fitted"><pre>GridSearchCV(estimator=KernelRidge(),
-                 param_grid={&#x27;alpha&#x27;: array([1.e-02, 1.e-01, 1.e+00, 1.e+01, 1.e+02])})</pre></div> </div></div><div class="sk-parallel"><div class="sk-parallel-item"><div class="sk-item"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-2" type="checkbox" ><label for="sk-estimator-id-2" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>best_estimator_: KernelRidge</div></div></label><div class="sk-toggleable__content fitted"><pre>KernelRidge(alpha=np.float64(100.0))</pre></div> </div></div><div class="sk-serial"><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-3" type="checkbox" ><label for="sk-estimator-id-3" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>KernelRidge</div></div><div><a class="sk-estimator-doc-link fitted" rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.6/modules/generated/sklearn.kernel_ridge.KernelRidge.html">?<span>Documentation for KernelRidge</span></a></div></label><div class="sk-toggleable__content fitted"><pre>KernelRidge(alpha=np.float64(100.0))</pre></div> </div></div></div></div></div></div></div></div></div>
+
+    .features details[open] > summary {
+      color: var(--sklearn-color-text);
+      background-color: var(--sklearn-color-unfitted-level-2);
+      border-radius: .20em 0 0 0;
+    }
+
+    .features.fitted details[open] > summary {
+      background-color: var(--sklearn-color-fitted-level-2);
+      border-radius: .20em 0 0 0;
+    }
+
+    .features details:hover > summary {
+      margin: 0;
+      background-color: var(--sklearn-color-unfitted-level-2);
+    }
+
+    .features.fitted details:hover > summary {
+      margin: 0;
+      background-color: var(--sklearn-color-fitted-level-2);
+    }
+
+    .features .features-container {
+      max-height: 10em;
+      overflow: auto;
+      scrollbar-width: thin;
+      padding: .25em 0.1rem;
+      background-color: var(--sklearn-color-unfitted-level-0);
+      border-radius: 0 0 .5em .5em;
+    }
+
+    .features.fitted .features-container {
+      background-color: var(--sklearn-color-fitted-level-0);
+    }
+
+    .features .image-container {
+      block-size: 1em;
+      inline-size: 1em;
+      padding: 0;
+      margin: 0%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .features .copy-paste-icon {
+      background-size: 1em 1em;
+      width: 1em;
+      height: 1em;
+      filter: grayscale(100%) opacity(60%);
+    }
+
+    /* The grayscale filter above also applies to the focus ring. Reset it.
+      The copy-paste buttons ring's style lives in estimator.css. */
+    .features .copy-paste-icon:focus-visible {
+      filter: none;
+    }
+
+    .features .features-container table {
+      width: 100%;
+      margin: 0.01em;
+      table-layout: inherit;
+    }
+
+    .features .features-container table tr:nth-child(odd) {
+      background-color: #fff;
+    }
+
+    .features .features-container table tr:nth-child(even) {
+      background-color: #f6f6f6;
+    }
+
+    .features .features-container table tr:hover {
+      background-color: #e0e0e0;
+    }
+
+    .features .features-container table td {
+      text-align: left;
+      padding: 0 0.5em;
+      border: 1px solid rgba(106, 105, 104, 0.232);
+      white-space: nowrap;
+      color: var(--sklearn-color-text);
+    }
+
+    .total_features {
+      display: flex;
+      justify-content: center;
+      margin-top: 0.5em;
+    }
+    </style><body><div id="sk-container-id-1" tabindex="0" role="region" aria-label="GridSearchCV estimator diagram" class="sk-top-container sk-global"><div class="sk-text-repr-fallback"><pre>GridSearchCV(estimator=KernelRidge(),
+                 param_grid={&#x27;alpha&#x27;: array([1.e-02, 1.e-01, 1.e+00, 1.e+01, 1.e+02])})</pre><b>In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. <br />On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.</b></div><div class="sk-container" hidden><div class="sk-item sk-dashed-wrapped"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><details class="sk-toggleable" ><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>GridSearchCV</span></span><span><a class="sk-estimator-doc-link fitted" rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html">?<span>Documentation for GridSearchCV</span></a><span class="sk-estimator-doc-link fitted">i<span>Fitted</span></span></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="">
+            <div class="estimator-table">
+                <details>
+                    <summary>Parameters</summary>
+                    <table class="parameters-table">
+                      <tbody>
+                    
+            <tr class="user-set">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy estimator to clipboard"
+                     onclick="copyToClipboard('estimator',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-estimator;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=estimator,-estimator%20object">
+                estimator
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-estimator;">
+                estimator: estimator object<br><br>This is assumed to implement the scikit-learn estimator interface.<br>Either estimator needs to provide a ``score`` function,<br>or ``scoring`` must be passed.</span>
+            </a>
+        </td>
+                <td class="value">KernelRidge()</td>
+            </tr>
+    
+
+            <tr class="user-set">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy param_grid to clipboard"
+                     onclick="copyToClipboard('param_grid',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-param_grid;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=param_grid,-dict%20or%20list%20of%20dictionaries">
+                param_grid
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-param_grid;">
+                param_grid: dict or list of dictionaries<br><br>Dictionary with parameters names (`str`) as keys and lists of<br>parameter settings to try as values, or a list of such<br>dictionaries, in which case the grids spanned by each dictionary<br>in the list are explored. This enables searching over any sequence<br>of parameter settings.</span>
+            </a>
+        </td>
+                <td class="value">{&#x27;alpha&#x27;: array([1.e-02...e+01, 1.e+02])}</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy scoring to clipboard"
+                     onclick="copyToClipboard('scoring',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-scoring;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=scoring,-str%2C%20callable%2C%20list%2C%20tuple%20or%20dict%2C%20default%3DNone">
+                scoring
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-scoring;">
+                scoring: str, callable, list, tuple or dict, default=None<br><br>Strategy to evaluate the performance of the cross-validated model on<br>the test set.<br><br>If `scoring` represents a single score, one can use:<br><br>- a single string (see :ref:`scoring_string_names`);<br>- a callable (see :ref:`scoring_callable`) that returns a single value;<br>- `None`, the `estimator`&#x27;s<br>  :ref:`default evaluation criterion &lt;scoring_api_overview&gt;` is used.<br><br>If `scoring` represents multiple scores, one can use:<br><br>- a list or tuple of unique strings;<br>- a callable returning a dictionary where the keys are the metric<br>  names and the values are the metric scores;<br>- a dictionary with metric names as keys and callables as values.<br><br>See :ref:`multimetric_grid_search` for an example.</span>
+            </a>
+        </td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy n_jobs to clipboard"
+                     onclick="copyToClipboard('n_jobs',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-n_jobs;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=n_jobs,-int%2C%20default%3DNone">
+                n_jobs
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-n_jobs;">
+                n_jobs: int, default=None<br><br>Number of jobs to run in parallel.<br>``None`` means 1 unless in a :obj:`joblib.parallel_backend` context.<br>``-1`` means using all processors. See :term:`Glossary &lt;n_jobs&gt;`<br>for more details.<br><br>.. versionchanged:: v0.20<br>   `n_jobs` default changed from 1 to None</span>
+            </a>
+        </td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy refit to clipboard"
+                     onclick="copyToClipboard('refit',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-refit;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=refit,-bool%2C%20str%2C%20or%20callable%2C%20default%3DTrue">
+                refit
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-refit;">
+                refit: bool, str, or callable, default=True<br><br>Refit an estimator using the best found parameters on the whole<br>dataset.<br><br>For multiple metric evaluation, this needs to be a `str` denoting the<br>scorer that would be used to find the best parameters for refitting<br>the estimator at the end.<br><br>Where there are considerations other than maximum score in<br>choosing a best estimator, ``refit`` can be set to a function which<br>returns the selected ``best_index_`` given ``cv_results_``. In that<br>case, the ``best_estimator_`` and ``best_params_`` will be set<br>according to the returned ``best_index_`` while the ``best_score_``<br>attribute will not be available.<br><br>The refitted estimator is made available at the ``best_estimator_``<br>attribute and permits using ``predict`` directly on this<br>``GridSearchCV`` instance.<br><br>Also for multiple metric evaluation, the attributes ``best_index_``,<br>``best_score_`` and ``best_params_`` will only be available if<br>``refit`` is set and all of them will be determined w.r.t this specific<br>scorer.<br><br>See ``scoring`` parameter to know more about multiple metric<br>evaluation.<br><br>See :ref:`sphx_glr_auto_examples_model_selection_plot_grid_search_digits.py`<br>to see how to design a custom selection strategy using a callable<br>via `refit`.<br><br>See :ref:`this example<br>&lt;sphx_glr_auto_examples_model_selection_plot_grid_search_refit_callable.py&gt;`<br>for an example of how to use ``refit=callable`` to balance model<br>complexity and cross-validated score.</span>
+            </a>
+        </td>
+                <td class="value">True</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy cv to clipboard"
+                     onclick="copyToClipboard('cv',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-cv;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=cv,-int%2C%20cross-validation%20generator%20or%20an%20iterable%2C%20default%3DNone">
+                cv
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-cv;">
+                cv: int, cross-validation generator or an iterable, default=None<br><br>Determines the cross-validation splitting strategy.<br>Possible inputs for cv are:<br><br>- None, to use the default 5-fold cross validation,<br>- integer, to specify the number of folds in a `(Stratified)KFold`,<br>- :term:`CV splitter`,<br>- an iterable yielding (train, test) splits as arrays of indices.<br><br>For integer/None inputs, if the estimator is a classifier and ``y`` is<br>either binary or multiclass, :class:`StratifiedKFold` is used. In all<br>other cases, :class:`KFold` is used. These splitters are instantiated<br>with `shuffle=False` so the splits will be the same across calls.<br><br>Refer :ref:`User Guide &lt;cross_validation&gt;` for the various<br>cross-validation strategies that can be used here.</span>
+            </a>
+        </td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy verbose to clipboard"
+                     onclick="copyToClipboard('verbose',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-verbose;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=verbose,-int%2C%20default%3D0">
+                verbose
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-verbose;">
+                verbose: int, default=0<br><br>Controls the verbosity of information printed during fitting, with higher<br>values yielding more detailed logging.<br><br>- 0 : no messages are printed;<br>- &gt;=1 : summary of the total number of fits;<br>- &gt;=2 : computation time for each fold and parameter candidate;<br>- &gt;=3 : fold indices and scores;<br>- &gt;=10 : parameter candidate indices and START messages before each fit.</span>
+            </a>
+        </td>
+                <td class="value">0</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy pre_dispatch to clipboard"
+                     onclick="copyToClipboard('pre_dispatch',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-pre_dispatch;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=pre_dispatch,-int%2C%20or%20str%2C%20default%3D%272%2An_jobs%27">
+                pre_dispatch
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-pre_dispatch;">
+                pre_dispatch: int, or str, default=&#x27;2*n_jobs&#x27;<br><br>Controls the number of jobs that get dispatched during parallel<br>execution. Reducing this number can be useful to avoid an<br>explosion of memory consumption when more jobs get dispatched<br>than CPUs can process. This parameter can be:<br><br>- None, in which case all the jobs are immediately created and spawned. Use<br>  this for lightweight and fast-running jobs, to avoid delays due to on-demand<br>  spawning of the jobs<br>- An int, giving the exact number of total jobs that are spawned<br>- A str, giving an expression as a function of n_jobs, as in &#x27;2*n_jobs&#x27;</span>
+            </a>
+        </td>
+                <td class="value">&#x27;2*n_jobs&#x27;</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy error_score to clipboard"
+                     onclick="copyToClipboard('error_score',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-error_score;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=error_score,-%27raise%27%20or%20numeric%2C%20default%3Dnp.nan">
+                error_score
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-error_score;">
+                error_score: &#x27;raise&#x27; or numeric, default=np.nan<br><br>Value to assign to the score if an error occurs in estimator fitting.<br>If set to &#x27;raise&#x27;, the error is raised. If a numeric value is given,<br>FitFailedWarning is raised. This parameter does not affect the refit<br>step, which will always raise the error.</span>
+            </a>
+        </td>
+                <td class="value">nan</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy return_train_score to clipboard"
+                     onclick="copyToClipboard('return_train_score',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-return_train_score;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=return_train_score,-bool%2C%20default%3DFalse">
+                return_train_score
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-return_train_score;">
+                return_train_score: bool, default=False<br><br>If ``False``, the ``cv_results_`` attribute will not include training<br>scores.<br>Computing training scores is used to get insights on how different<br>parameter settings impact the overfitting/underfitting trade-off.<br>However computing the scores on the training set can be computationally<br>expensive and is not strictly required to select the parameters that<br>yield the best generalization performance.</span>
+            </a>
+        </td>
+                <td class="value">False</td>
+            </tr>
+    
+                      </tbody>
+                    </table>
+                </details>
+            </div>
+    
+            <div class="estimator-table">
+                <details>
+                    <summary>Fitted attributes</summary>
+                    <table class="parameters-table">
+                        <tbody>
+                            <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Value</th>
+                            </tr>
+                        
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-best_estimator_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=best_estimator_,-estimator">
+                best_estimator_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-best_estimator_;">
+                best_estimator_: estimator<br><br>Estimator that was chosen by the search, i.e. estimator<br>which gave highest score (or smallest loss if specified)<br>on the left out data. Not available if ``refit=False``.<br><br>See ``refit`` parameter for more information on allowed values.</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">KernelRidge</td>
+               <td>KernelRidge(a...loat64(100.0))</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-best_index_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=best_index_,-int">
+                best_index_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-best_index_;">
+                best_index_: int<br><br>The index (of the ``cv_results_`` arrays) which corresponds to the best<br>candidate parameter setting.<br><br>The dict at ``search.cv_results_[&#x27;params&#x27;][search.best_index_]`` gives<br>the parameter setting for the best model, that gives the highest<br>mean score (``search.best_score_``).<br><br>For multi-metric evaluation, this is present only if ``refit`` is<br>specified.</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">int64</td>
+               <td>np.int64(4)</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-best_params_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=best_params_,-dict">
+                best_params_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-best_params_;">
+                best_params_: dict<br><br>Parameter setting that gave the best results on the hold out data.<br><br>For multi-metric evaluation, this is present only if ``refit`` is<br>specified.</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">dict</td>
+               <td>{&#x27;alpha&#x27;: np.float64(100.0)}</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-best_score_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=best_score_,-float">
+                best_score_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-best_score_;">
+                best_score_: float<br><br>Mean cross-validated score of the best_estimator<br><br>For multi-metric evaluation, this is present only if ``refit`` is<br>specified.<br><br>This attribute is not available if ``refit`` is a function.</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">float64</td>
+               <td>-12.07</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-cv_results_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=cv_results_,-dict%20of%20numpy%20%28masked%29%20ndarrays">
+                cv_results_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-cv_results_;">
+                cv_results_: dict of numpy (masked) ndarrays<br><br>A dict with keys as column headers and values as columns, that can be<br>imported into a pandas ``DataFrame``.<br><br>For instance the below given table<br><br>+------------+-----------+------------+-----------------+---+---------+<br>|param_kernel|param_gamma|param_degree|split0_test_score|...|rank_t...|<br>+============+===========+============+=================+===+=========+<br>|  &#x27;poly&#x27;    |     --    |      2     |       0.80      |...|    2    |<br>+------------+-----------+------------+-----------------+---+---------+<br>|  &#x27;poly&#x27;    |     --    |      3     |       0.70      |...|    4    |<br>+------------+-----------+------------+-----------------+---+---------+<br>|  &#x27;rbf&#x27;     |     0.1   |     --     |       0.80      |...|    3    |<br>+------------+-----------+------------+-----------------+---+---------+<br>|  &#x27;rbf&#x27;     |     0.2   |     --     |       0.93      |...|    1    |<br>+------------+-----------+------------+-----------------+---+---------+<br><br>will be represented by a ``cv_results_`` dict of::<br><br>    {<br>    &#x27;param_kernel&#x27;: masked_array(data = [&#x27;poly&#x27;, &#x27;poly&#x27;, &#x27;rbf&#x27;, &#x27;rbf&#x27;],<br>                                 mask = [False False False False]...)<br>    &#x27;param_gamma&#x27;: masked_array(data = [-- -- 0.1 0.2],<br>                                mask = [ True  True False False]...),<br>    &#x27;param_degree&#x27;: masked_array(data = [2.0 3.0 -- --],<br>                                 mask = [False False  True  True]...),<br>    &#x27;split0_test_score&#x27;  : [0.80, 0.70, 0.80, 0.93],<br>    &#x27;split1_test_score&#x27;  : [0.82, 0.50, 0.70, 0.78],<br>    &#x27;mean_test_score&#x27;    : [0.81, 0.60, 0.75, 0.85],<br>    &#x27;std_test_score&#x27;     : [0.01, 0.10, 0.05, 0.08],<br>    &#x27;rank_test_score&#x27;    : [2, 4, 3, 1],<br>    &#x27;split0_train_score&#x27; : [0.80, 0.92, 0.70, 0.93],<br>    &#x27;split1_train_score&#x27; : [0.82, 0.55, 0.70, 0.87],<br>    &#x27;mean_train_score&#x27;   : [0.81, 0.74, 0.70, 0.90],<br>    &#x27;std_train_score&#x27;    : [0.01, 0.19, 0.00, 0.03],<br>    &#x27;mean_fit_time&#x27;      : [0.73, 0.63, 0.43, 0.49],<br>    &#x27;std_fit_time&#x27;       : [0.01, 0.02, 0.01, 0.01],<br>    &#x27;mean_score_time&#x27;    : [0.01, 0.06, 0.04, 0.04],<br>    &#x27;std_score_time&#x27;     : [0.00, 0.00, 0.00, 0.01],<br>    &#x27;params&#x27;             : [{&#x27;kernel&#x27;: &#x27;poly&#x27;, &#x27;degree&#x27;: 2}, ...],<br>    }<br><br>For an example of visualization and interpretation of GridSearch results,<br>see :ref:`sphx_glr_auto_examples_model_selection_plot_grid_search_stats.py`.<br><br>NOTE<br><br>The key ``&#x27;params&#x27;`` is used to store a list of parameter<br>settings dicts for all the parameter candidates.<br><br>The ``mean_fit_time``, ``std_fit_time``, ``mean_score_time`` and<br>``std_score_time`` are all in seconds.<br><br>For multi-metric evaluation, the scores for all the scorers are<br>available in the ``cv_results_`` dict at the keys ending with that<br>scorer&#x27;s name (``&#x27;_&lt;scorer_name&gt;&#x27;``) instead of ``&#x27;_score&#x27;`` shown<br>above. (&#x27;split0_test_precision&#x27;, &#x27;mean_train_precision&#x27; etc.)</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">dict</td>
+               <td>{&#x27;me...me&#x27;: array([0.0011..., 0.0003098 ]), &#x27;me...me&#x27;: array([0.0009..., 0.00034418]), &#x27;me...re&#x27;: array([-17.35...-12.0688061 ]), &#x27;pa...ha&#x27;: masked_array(...l_value=1e+20), ...}</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-multimetric_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=multimetric_,-bool">
+                multimetric_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-multimetric_;">
+                multimetric_: bool<br><br>Whether or not the scorers compute several metrics.</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">bool</td>
+               <td>False</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-n_features_in_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=n_features_in_,-int">
+                n_features_in_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-n_features_in_;">
+                n_features_in_: int<br><br>Number of features seen during :term:`fit`. Only defined if<br>`best_estimator_` is defined (see the documentation for the `refit`<br>parameter for more details) and that `best_estimator_` exposes<br>`n_features_in_` when fit.</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">int</td>
+               <td>20</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-n_splits_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=n_splits_,-int">
+                n_splits_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-n_splits_;">
+                n_splits_: int<br><br>The number of cross-validation splits (folds/iterations).</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">int</td>
+               <td>5</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-refit_time_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=refit_time_,-float">
+                refit_time_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-refit_time_;">
+                refit_time_: float<br><br>Seconds used for refitting the best model on the whole dataset.<br><br>This is present only if ``refit`` is not False.</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">float</td>
+               <td>0.0002694</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-scorer_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.model_selection.GridSearchCV.html#:~:text=scorer_,-function%20or%20a%20dict">
+                scorer_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-scorer_;">
+                scorer_: function or a dict<br><br>Scorer function used on the held out data to choose the best<br>parameters for the model.<br><br>For multi-metric evaluation, this attribute holds the validated<br>``scoring`` dict which maps the scorer key to the scorer callable.</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">_PassthroughScorer</td>
+               <td>KernelRidge.score</td>
+
+
+           </tr>
+    
+                        </tbody>
+                    </table>
+                </details>
+            </div>
+        </div></details></div></div><div class="sk-parallel"><div class="sk-parallel-item"><div class="sk-item"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><details class="sk-toggleable" ><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>best_estimator_: KernelRidge</span></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="best_estimator___"><pre>KernelRidge(alpha=np.float64(100.0))</pre></div></details></div></div><div class="sk-serial"><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><details class="sk-toggleable" ><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>KernelRidge</span></span><span><a class="sk-estimator-doc-link fitted" rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.kernel_ridge.KernelRidge.html">?<span>Documentation for KernelRidge</span></a></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="best_estimator___">
+            <div class="estimator-table">
+                <details>
+                    <summary>Parameters</summary>
+                    <table class="parameters-table">
+                      <tbody>
+                    
+            <tr class="user-set">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy alpha to clipboard"
+                     onclick="copyToClipboard('alpha',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-alpha;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.kernel_ridge.KernelRidge.html#:~:text=alpha,-float%20or%20array-like%20of%20shape%20%28n_targets%2C%29%2C%20default%3D1.0">
+                alpha
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-alpha;">
+                alpha: float or array-like of shape (n_targets,), default=1.0<br><br>Regularization strength; must be a positive float. Regularization<br>improves the conditioning of the problem and reduces the variance of<br>the estimates. Larger values specify stronger regularization.<br>Alpha corresponds to ``1 / (2C)`` in other linear models such as<br>:class:`~sklearn.svm.LinearSVC`. If an array is passed, penalties are<br>assumed to be specific to the targets. Hence they must correspond in<br>number. See :ref:`ridge_regression` for formula.</span>
+            </a>
+        </td>
+                <td class="value">np.float64(100.0)</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernel to clipboard"
+                     onclick="copyToClipboard('kernel',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-kernel;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.kernel_ridge.KernelRidge.html#:~:text=kernel,-str%20or%20callable%2C%20default%3D%22linear%22">
+                kernel
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-kernel;">
+                kernel: str or callable, default=&quot;linear&quot;<br><br>Kernel mapping used internally. This parameter is directly passed to<br>:class:`~sklearn.metrics.pairwise.pairwise_kernels`.<br>If `kernel` is a string, it must be one of the metrics<br>in `pairwise.PAIRWISE_KERNEL_FUNCTIONS` or &quot;precomputed&quot;.<br>If `kernel` is &quot;precomputed&quot;, X is assumed to be a kernel matrix.<br>Alternatively, if `kernel` is a callable function, it is called on<br>each pair of instances (rows) and the resulting value recorded. The<br>callable should take two rows from X as input and return the<br>corresponding kernel value as a single number. This means that<br>callables from :mod:`sklearn.metrics.pairwise` are not allowed, as<br>they operate on matrices, not single samples. Use the string<br>identifying the kernel instead.</span>
+            </a>
+        </td>
+                <td class="value">&#x27;linear&#x27;</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy gamma to clipboard"
+                     onclick="copyToClipboard('gamma',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-gamma;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.kernel_ridge.KernelRidge.html#:~:text=gamma,-float%2C%20default%3DNone">
+                gamma
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-gamma;">
+                gamma: float, default=None<br><br>Gamma parameter for the RBF, laplacian, polynomial, exponential chi2<br>and sigmoid kernels. Interpretation of the default value is left to<br>the kernel; see the documentation for sklearn.metrics.pairwise.<br>Ignored by other kernels.</span>
+            </a>
+        </td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy degree to clipboard"
+                     onclick="copyToClipboard('degree',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-degree;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.kernel_ridge.KernelRidge.html#:~:text=degree,-float%2C%20default%3D3">
+                degree
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-degree;">
+                degree: float, default=3<br><br>Degree of the polynomial kernel. Ignored by other kernels.</span>
+            </a>
+        </td>
+                <td class="value">3</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy coef0 to clipboard"
+                     onclick="copyToClipboard('coef0',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-coef0;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.kernel_ridge.KernelRidge.html#:~:text=coef0,-float%2C%20default%3D1">
+                coef0
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-coef0;">
+                coef0: float, default=1<br><br>Zero coefficient for polynomial and sigmoid kernels.<br>Ignored by other kernels.</span>
+            </a>
+        </td>
+                <td class="value">1</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernel_params to clipboard"
+                     onclick="copyToClipboard('kernel_params',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-kernel_params;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.kernel_ridge.KernelRidge.html#:~:text=kernel_params,-dict%2C%20default%3DNone">
+                kernel_params
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-kernel_params;">
+                kernel_params: dict, default=None<br><br>Additional parameters (keyword arguments) for kernel function passed<br>as callable object.</span>
+            </a>
+        </td>
+                <td class="value">None</td>
+            </tr>
+    
+                      </tbody>
+                    </table>
+                </details>
+            </div>
+    
+            <div class="estimator-table">
+                <details>
+                    <summary>Fitted attributes</summary>
+                    <table class="parameters-table">
+                        <tbody>
+                            <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Value</th>
+                            </tr>
+                        
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-X_fit_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.kernel_ridge.KernelRidge.html#:~:text=X_fit_,-%7Bndarray%2C%20sparse%20matrix%7D%20of%20shape%20%28n_samples%2C%20n_features%29">
+                X_fit_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-X_fit_;">
+                X_fit_: {ndarray, sparse matrix} of shape (n_samples, n_features)<br><br>Training data, which is also required for prediction. If<br>kernel == &quot;precomputed&quot; this is instead the precomputed<br>training matrix, of shape (n_samples, n_samples).</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">ndarray[float64](10, 20)</td>
+               <td>[[ 1.76, 0.4 , 0.98,...,-0.21, 0.31,-0.85],
+     [-2.55, 0.65, 0.86,..., 1.2 ,-0.39,-0.3 ],
+     [-1.05,-1.42,-1.71,..., 0.3 ,-0.63,-0.36],
+     ...,
+     [-1.49, 0.44, 0.17,...,-1.08,-1.15,-0.44],
+     [-0.5 , 1.93, 0.95,...,-0.69,-0.46, 0.02],
+     [-0.35,-1.37,-0.64,..., 0.82, 2.16, 1.34]]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-dual_coef_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.kernel_ridge.KernelRidge.html#:~:text=dual_coef_,-ndarray%20of%20shape%20%28n_samples%2C%29%20or%20%28n_samples%2C%20n_targets%29">
+                dual_coef_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-dual_coef_;">
+                dual_coef_: ndarray of shape (n_samples,) or (n_samples, n_targets)<br><br>Representation of weight vector(s) in kernel space</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">ndarray[float64](10, 4)</td>
+               <td>[[-0.  ,-0.  , 0.01, 0.01],
+     [ 0.  ,-0.01,-0.  ,-0.01],
+     [ 0.  ,-0.  , 0.01, 0.  ],
+     ...,
+     [-0.01,-0.  ,-0.01,-0.  ],
+     [-0.  , 0.  ,-0.01, 0.01],
+     [ 0.01,-0.02, 0.  , 0.01]]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-n_features_in_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.kernel_ridge.KernelRidge.html#:~:text=n_features_in_,-int">
+                n_features_in_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-n_features_in_;">
+                n_features_in_: int<br><br>Number of features seen during :term:`fit`.</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">int</td>
+               <td>20</td>
+
+
+           </tr>
+    
+                        </tbody>
+                    </table>
+                </details>
+            </div>
+        </div></details></div></div></div></div></div></div></div></div></div><script>/*  Authors: The scikit-learn developers
+     SPDX-License-Identifier: BSD-3-Clause
+    */
+
+    function copyToClipboard(text, element) {
+        // Get the parameter prefix from the closest toggleable content
+        const toggleableContent = element.closest('.sk-toggleable__content');
+        const paramPrefix = toggleableContent ? toggleableContent.dataset.paramPrefix : '';
+        const fullParamName = paramPrefix ? `${paramPrefix}${text}` : text;
+
+        const originalStyle = element.style;
+        const computedStyle = window.getComputedStyle(element);
+        const originalWidth = computedStyle.width;
+        const originalHTML = element.innerHTML.replace('Copied!', '');
+
+        navigator.clipboard.writeText(fullParamName)
+            .then(() => {
+                element.style.width = originalWidth;
+                element.style.color = 'green';
+                element.innerHTML = "Copied!";
+
+                setTimeout(() => {
+                    element.innerHTML = originalHTML;
+                    element.style = originalStyle;
+                }, 2000);
+            })
+            .catch(err => {
+                console.error('Failed to copy:', err);
+                element.style.color = 'red';
+                element.innerHTML = "Failed!";
+                setTimeout(() => {
+                    element.innerHTML = originalHTML;
+                    element.style = originalStyle;
+                }, 2000);
+            });
+        return false;
+    }
+
+    document.querySelectorAll('.copy-paste-icon').forEach(function(element) {
+        const toggleableContent = element.closest('.sk-toggleable__content');
+        const paramPrefix = toggleableContent ? toggleableContent.dataset.paramPrefix : '';
+
+        const parent = element.parentElement;
+        if (!parent || !parent.nextElementSibling) {
+            console.warn('Expected copy-paste icon is missing from the DOM structure');
+            return;
+        }
+
+        const paramName = element.parentElement.nextElementSibling
+            .textContent.trim().split(' ')[0];
+        const fullParamName = paramPrefix ? `${paramPrefix}${paramName}` : paramName;
+
+        element.setAttribute('title', fullParamName);
+    });
+
+    /**
+     * Copy the list of feature names formatted as a Python list.
+     *
+     * @param {HTMLElement} element - The copy button inside a `.features` block; its siblings
+     *   contain a `details` element and a table containing feature named.
+     * @returns {boolean} Always returns `false` so callers can prevent the default click behavior.
+     */
+    function copyFeatureNamesToClipboard(element) {
+        var detailsElem = element.closest('.features').querySelector('details');
+        var wasOpen = detailsElem.open;
+        detailsElem.open = true;
+        var content = element.closest('.features').querySelector('tbody')
+                      .innerText.trim();
+        if (!wasOpen) detailsElem.open = false;
+        const rows = content.split('\n').map(row => `    "${row}"`);
+        const formattedText = `[\n${rows.join(',\n')},\n]`;
+        const originalHTML = element.innerHTML.replace('✔', '');
+        const originalStyle = element.style;
+        const copyMark = document.createElement('span');
+        copyMark.innerHTML = '✔';
+        copyMark.style.color = 'blue';
+        copyMark.style.fontSize = '1em';
+
+        navigator.clipboard.writeText(formattedText)
+            .then(() => {
+                /* Hide only the icon image: display none would remove the
+                 * focused button and drop keyboard focus to the page body. */
+                element.style.backgroundImage = 'none';
+                element.appendChild(copyMark);
+
+                setTimeout(() => {
+                    copyMark.remove();
+                    element.innerHTML = originalHTML;
+                    element.style.backgroundImage = '';
+                    element.style = originalStyle;
+                }, 1000);
+            })
+            .catch(err => {
+                console.error('Failed to copy:', err);
+                element.style.color = 'orange';
+                element.innerHTML = "Failed!";
+                setTimeout(() => {
+                    element.innerHTML = originalHTML;
+                    element.style = originalStyle;
+                }, 1000);
+            });
+        return false;
+    }
+
+    /* Prevent keys pressed inside a diagram from triggering notebook actions
+     * (entering edit mode, moving the cell selection, scrolling the notebook).
+     * The listener is on `window` in the capture phase because the notebook
+     * processes its shortcuts on the document during capture, before any
+     * listener attached inside the page body would run.
+     */
+    if (!window.skEstimatorKeydownGuard) {
+        window.skEstimatorKeydownGuard = true;
+        window.addEventListener('keydown', function(event) {
+            const container = event.target instanceof Element
+                ? event.target.closest('.sk-top-container') : null;
+            if (container === null) {
+                return;
+            }
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.stopPropagation();
+                /* Space only has a native action on summaries and buttons.
+                 * Anywhere else its default is to scroll the notebook, which
+                 * moves the focused element out of view. */
+                if (event.key === ' ' && !event.target.matches('summary, button')) {
+                    event.preventDefault();
+                }
+            } else if (event.key === 'Escape') {
+                /* Step back out to the diagram itself, so the keyboard position
+                 * stays inside it instead of dropping to the page body. */
+                event.target.blur();
+                container.focus();
+                event.stopPropagation();
+            }
+        }, true);
+    }
+
+    /**
+     * Adapted from Skrub
+     * https://github.com/skrub-data/skrub/blob/403466d1d5d4dc76a7ef569b3f8228db59a31dc3/skrub/_reporting/_data/templates/report.js#L789
+     * @returns "light" or "dark"
+     */
+    function detectTheme(element) {
+        const body = document.querySelector('body');
+
+        // Check VSCode theme
+        const themeKindAttr = body.getAttribute('data-vscode-theme-kind');
+        const themeNameAttr = body.getAttribute('data-vscode-theme-name');
+
+        if (themeKindAttr && themeNameAttr) {
+            const themeKind = themeKindAttr.toLowerCase();
+            const themeName = themeNameAttr.toLowerCase();
+
+            if (themeKind.includes("dark") || themeName.includes("dark")) {
+                return "dark";
+            }
+            if (themeKind.includes("light") || themeName.includes("light")) {
+                return "light";
+            }
+        }
+
+        // Check Jupyter theme
+        if (body.getAttribute('data-jp-theme-light') === 'false') {
+            return 'dark';
+        } else if (body.getAttribute('data-jp-theme-light') === 'true') {
+            return 'light';
+        }
+
+        // Guess based on a parent element's color
+        const color = window.getComputedStyle(element.parentNode, null).getPropertyValue('color');
+        const match = color.match(/^rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)\s*$/i);
+        if (match) {
+            const [r, g, b] = [
+                parseFloat(match[1]),
+                parseFloat(match[2]),
+                parseFloat(match[3])
+            ];
+
+            // https://en.wikipedia.org/wiki/HSL_and_HSV#Lightness
+            const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+
+            if (luma > 180) {
+                // If the text is very bright we have a dark theme
+                return 'dark';
+            }
+            if (luma < 75) {
+                // If the text is very dark we have a light theme
+                return 'light';
+            }
+            // Otherwise fall back to the next heuristic.
+        }
+
+        // Fallback to system preference
+        return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+
+    function forceTheme(elementId) {
+        const estimatorElement = document.querySelector(`#${elementId}`);
+        if (estimatorElement === null) {
+            console.error(`Element with id ${elementId} not found.`);
+        } else {
+            const theme = detectTheme(estimatorElement);
+            estimatorElement.classList.add(theme);
+        }
+    }
+
+    forceTheme('sk-container-id-1');</script></body>
     </div>
     <br />
     <br />
@@ -548,7 +1623,7 @@ which supports any cross-validation scheme compatible with scikit-learn.
 .. raw:: html
 
     <div class="output_subarea output_html rendered_html output_result">
-    <style>#sk-container-id-2 {
+    <style>.sk-global {
       /* Definition of color scheme common for light and dark mode */
       --sklearn-color-text: #000;
       --sklearn-color-text-muted: #666;
@@ -563,43 +1638,51 @@ which supports any cross-validation scheme compatible with scikit-learn.
       --sklearn-color-fitted-level-1: #d4ebff;
       --sklearn-color-fitted-level-2: #b3dbfd;
       --sklearn-color-fitted-level-3: cornflowerblue;
-
-      /* Specific color for light theme */
-      --sklearn-color-text-on-default-background: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, black)));
-      --sklearn-color-background: var(--sg-background-color, var(--theme-background, var(--jp-layout-color0, white)));
-      --sklearn-color-border-box: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, black)));
-      --sklearn-color-icon: #696969;
-
-      @media (prefers-color-scheme: dark) {
-        /* Redefinition of color scheme for dark theme */
-        --sklearn-color-text-on-default-background: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, white)));
-        --sklearn-color-background: var(--sg-background-color, var(--theme-background, var(--jp-layout-color0, #111)));
-        --sklearn-color-border-box: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, white)));
-        --sklearn-color-icon: #878787;
-      }
+      /* Chosen to keep at least 3:1 contrast (WCAG 1.4.11) against every
+      background (in both light and dark themes). */
+      --sklearn-color-focus: #8f3ce0;
     }
 
-    #sk-container-id-2 {
+    .sk-global.light {
+      /* Specific color for light theme */
+      --sklearn-color-text-on-default-background: black;
+      --sklearn-color-background: white;
+      --sklearn-color-border-box: black;
+      --sklearn-color-icon: #696969;
+    }
+
+    .sk-global.dark {
+      --sklearn-color-text-on-default-background: white;
+      --sklearn-color-background: #111;
+      --sklearn-color-border-box: white;
+      --sklearn-color-icon: #878787;
+    }
+
+    .sk-global {
       color: var(--sklearn-color-text);
     }
 
-    #sk-container-id-2 pre {
+    .sk-global pre {
       padding: 0;
     }
 
-    #sk-container-id-2 input.sk-hidden--visually {
-      border: 0;
-      clip: rect(1px 1px 1px 1px);
-      clip: rect(1px, 1px, 1px, 1px);
-      height: 1px;
-      margin: -1px;
-      overflow: hidden;
-      padding: 0;
-      position: absolute;
-      width: 1px;
+    /* The first selector is the scrollable container itself which is focusable. */
+    .sk-global:focus-visible,
+    .sk-global :focus-visible {
+      outline: 2px solid var(--sklearn-color-focus);
+      outline-offset: -2px;
+      border-radius: 0.25em;
     }
 
-    #sk-container-id-2 div.sk-dashed-wrapped {
+    /* Focus ring sits outside copy-paste icon.
+       The outline is repeated because notebooks sets it. We need
+       a more specific selector than the generic rule above. */
+    .sk-global .copy-paste-icon:focus-visible {
+        outline: 2px solid var(--sklearn-color-focus);
+        outline-offset: 2px;
+    }
+
+    .sk-global div.sk-dashed-wrapped {
       border: 1px dashed var(--sklearn-color-line);
       margin: 0 0.4em 0.5em 0.4em;
       box-sizing: border-box;
@@ -607,7 +1690,7 @@ which supports any cross-validation scheme compatible with scikit-learn.
       background-color: var(--sklearn-color-background);
     }
 
-    #sk-container-id-2 div.sk-container {
+    .sk-global div.sk-container {
       /* jupyter's `normalize.less` sets `[hidden] { display: none; }`
          but bootstrap.min.css set `[hidden] { display: none !important; }`
          so we also need the `!important` here to be able to override the
@@ -617,7 +1700,7 @@ which supports any cross-validation scheme compatible with scikit-learn.
       position: relative;
     }
 
-    #sk-container-id-2 div.sk-text-repr-fallback {
+    .sk-global div.sk-text-repr-fallback {
       display: none;
     }
 
@@ -633,14 +1716,14 @@ which supports any cross-validation scheme compatible with scikit-learn.
 
     /* Parallel-specific style estimator block */
 
-    #sk-container-id-2 div.sk-parallel-item::after {
+    .sk-global div.sk-parallel-item::after {
       content: "";
       width: 100%;
       border-bottom: 2px solid var(--sklearn-color-text-on-default-background);
       flex-grow: 1;
     }
 
-    #sk-container-id-2 div.sk-parallel {
+    .sk-global div.sk-parallel {
       display: flex;
       align-items: stretch;
       justify-content: center;
@@ -648,28 +1731,28 @@ which supports any cross-validation scheme compatible with scikit-learn.
       position: relative;
     }
 
-    #sk-container-id-2 div.sk-parallel-item {
+    .sk-global div.sk-parallel-item {
       display: flex;
       flex-direction: column;
     }
 
-    #sk-container-id-2 div.sk-parallel-item:first-child::after {
+    .sk-global div.sk-parallel-item:first-child::after {
       align-self: flex-end;
       width: 50%;
     }
 
-    #sk-container-id-2 div.sk-parallel-item:last-child::after {
+    .sk-global div.sk-parallel-item:last-child::after {
       align-self: flex-start;
       width: 50%;
     }
 
-    #sk-container-id-2 div.sk-parallel-item:only-child::after {
+    .sk-global div.sk-parallel-item:only-child::after {
       width: 0;
     }
 
     /* Serial-specific style estimator block */
 
-    #sk-container-id-2 div.sk-serial {
+    .sk-global div.sk-serial {
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -687,61 +1770,66 @@ which supports any cross-validation scheme compatible with scikit-learn.
 
     /* Pipeline and ColumnTransformer style (default) */
 
-    #sk-container-id-2 div.sk-toggleable {
+    .sk-global div.sk-toggleable {
       /* Default theme specific background. It is overwritten whether we have a
       specific estimator or a Pipeline/ColumnTransformer */
       background-color: var(--sklearn-color-background);
     }
 
     /* Toggleable label */
-    #sk-container-id-2 label.sk-toggleable__label {
+    .sk-global summary.sk-toggleable__label {
       cursor: pointer;
-      display: flex;
+      text-align: center;
       width: 100%;
       margin-bottom: 0;
       padding: 0.5em;
       box-sizing: border-box;
-      text-align: center;
-      align-items: start;
-      justify-content: space-between;
-      gap: 0.5em;
     }
 
-    #sk-container-id-2 label.sk-toggleable__label .caption {
+    .sk-global summary::marker {
+      color: var(--sklearn-color-icon)
+    }
+
+    .sk-global summary.sk-toggleable__label--no-marker {
+      list-style: none;
+    }
+
+    /* Lay out the label content (name + doc link) in a row next to the marker. */
+    .sk-global summary.sk-toggleable__label .sk-toggleable__label-content {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5em;
+      margin-left: 0.5em;
+    }
+
+    /* Stack the estimator name/caption with flex, since they are spans.
+      <summary> only accepts phrasing content */
+    .sk-global summary.sk-toggleable__label .sk-toggleable__label-name {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sk-global summary.sk-toggleable__label .caption {
       font-size: 0.6rem;
       font-weight: lighter;
       color: var(--sklearn-color-text-muted);
     }
 
-    #sk-container-id-2 label.sk-toggleable__label-arrow:before {
-      /* Arrow on the left of the label */
-      content: "▸";
-      float: left;
-      margin-right: 0.25em;
-      color: var(--sklearn-color-icon);
-    }
-
-    #sk-container-id-2 label.sk-toggleable__label-arrow:hover:before {
-      color: var(--sklearn-color-text);
-    }
-
     /* Toggleable content - dropdown */
 
-    #sk-container-id-2 div.sk-toggleable__content {
-      max-height: 0;
-      max-width: 0;
-      overflow: hidden;
+    .sk-global div.sk-toggleable__content {
+      display: none;
       text-align: left;
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-0);
     }
 
-    #sk-container-id-2 div.sk-toggleable__content.fitted {
+    .sk-global div.sk-toggleable__content.fitted {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-0);
     }
 
-    #sk-container-id-2 div.sk-toggleable__content pre {
+    .sk-global div.sk-toggleable__content pre {
       margin: 0.2em;
       border-radius: 0.25em;
       color: var(--sklearn-color-text);
@@ -749,79 +1837,70 @@ which supports any cross-validation scheme compatible with scikit-learn.
       background-color: var(--sklearn-color-unfitted-level-0);
     }
 
-    #sk-container-id-2 div.sk-toggleable__content.fitted pre {
+    .sk-global div.sk-toggleable__content.fitted pre {
       /* unfitted */
       background-color: var(--sklearn-color-fitted-level-0);
     }
 
-    #sk-container-id-2 input.sk-toggleable__control:checked~div.sk-toggleable__content {
+    .sk-global details[open] > div.sk-toggleable__content {
       /* Expand drop-down */
-      max-height: 200px;
-      max-width: 100%;
-      overflow: auto;
-    }
-
-    #sk-container-id-2 input.sk-toggleable__control:checked~label.sk-toggleable__label-arrow:before {
-      content: "▾";
+      display: block;
+      width: 100%;
+      overflow: visible;
     }
 
     /* Pipeline/ColumnTransformer-specific style */
 
-    #sk-container-id-2 div.sk-label input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-label details[open] > summary.sk-toggleable__label {
       color: var(--sklearn-color-text);
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
-    #sk-container-id-2 div.sk-label.fitted input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-label.fitted details[open] > summary.sk-toggleable__label {
       background-color: var(--sklearn-color-fitted-level-2);
     }
 
     /* Estimator-specific style */
 
     /* Colorize estimator box */
-    #sk-container-id-2 div.sk-estimator input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-estimator details[open] > summary.sk-toggleable__label {
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
-    #sk-container-id-2 div.sk-estimator.fitted input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-estimator.fitted details[open] > summary.sk-toggleable__label {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-2);
     }
 
-    #sk-container-id-2 div.sk-label label.sk-toggleable__label,
-    #sk-container-id-2 div.sk-label label {
+    /* Estimator label */
+    .sk-global div.sk-label summary.sk-toggleable__label,
+    .sk-global div.sk-label label {
       /* The background is the default theme color */
       color: var(--sklearn-color-text-on-default-background);
+      font-family: monospace;
+      font-weight: bold;
+      line-height: 1.2em;
     }
 
     /* On hover, darken the color of the background */
-    #sk-container-id-2 div.sk-label:hover label.sk-toggleable__label {
+    .sk-global div.sk-label:hover summary.sk-toggleable__label {
       color: var(--sklearn-color-text);
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
     /* Label box, darken color on hover, fitted */
-    #sk-container-id-2 div.sk-label.fitted:hover label.sk-toggleable__label.fitted {
+    .sk-global div.sk-label.fitted:hover summary.sk-toggleable__label.fitted {
       color: var(--sklearn-color-text);
       background-color: var(--sklearn-color-fitted-level-2);
     }
 
-    /* Estimator label */
-
-    #sk-container-id-2 div.sk-label label {
-      font-family: monospace;
-      font-weight: bold;
-      display: inline-block;
-      line-height: 1.2em;
-    }
-
-    #sk-container-id-2 div.sk-label-container {
+    .sk-global div.sk-label-container {
       text-align: center;
     }
 
     /* Estimator-specific */
-    #sk-container-id-2 div.sk-estimator {
+    .sk-global div.sk-estimator {
       font-family: monospace;
       border: 1px dotted var(--sklearn-color-border-box);
       border-radius: 0.25em;
@@ -831,18 +1910,18 @@ which supports any cross-validation scheme compatible with scikit-learn.
       background-color: var(--sklearn-color-unfitted-level-0);
     }
 
-    #sk-container-id-2 div.sk-estimator.fitted {
+    .sk-global div.sk-estimator.fitted {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-0);
     }
 
     /* on hover */
-    #sk-container-id-2 div.sk-estimator:hover {
+    .sk-global div.sk-estimator:hover {
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
-    #sk-container-id-2 div.sk-estimator.fitted:hover {
+    .sk-global div.sk-estimator.fitted:hover {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-2);
     }
@@ -858,7 +1937,7 @@ which supports any cross-validation scheme compatible with scikit-learn.
       font-size: smaller;
       line-height: 1em;
       font-family: monospace;
-      background-color: var(--sklearn-color-background);
+      background-color: var(--sklearn-color-unfitted-level-0);
       border-radius: 1em;
       height: 1em;
       width: 1em;
@@ -866,36 +1945,39 @@ which supports any cross-validation scheme compatible with scikit-learn.
       margin-left: 0.5em;
       text-align: center;
       /* unfitted */
-      border: var(--sklearn-color-unfitted-level-1) 1pt solid;
-      color: var(--sklearn-color-unfitted-level-1);
+      border: var(--sklearn-color-unfitted-level-3) 1pt solid;
+      color: var(--sklearn-color-text);
     }
 
     .sk-estimator-doc-link.fitted,
     a:link.sk-estimator-doc-link.fitted,
     a:visited.sk-estimator-doc-link.fitted {
       /* fitted */
-      border: var(--sklearn-color-fitted-level-1) 1pt solid;
-      color: var(--sklearn-color-fitted-level-1);
+      background-color: var(--sklearn-color-fitted-level-0);
+      border: var(--sklearn-color-fitted-level-3) 1pt solid;
+      color: var(--sklearn-color-text);
     }
 
-    /* On hover */
+    /* On hover.
+       The descendant selectors are needed to outrank `a:link.sk-estimator-doc-link`
+       above, which is more specific than a bare `.sk-estimator-doc-link:hover`. */
     div.sk-estimator:hover .sk-estimator-doc-link:hover,
     .sk-estimator-doc-link:hover,
-    div.sk-label-container:hover .sk-estimator-doc-link:hover,
-    .sk-estimator-doc-link:hover {
+    div.sk-label-container:hover .sk-estimator-doc-link:hover {
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-3);
-      color: var(--sklearn-color-background);
+      border: var(--sklearn-color-fitted-level-0) 1pt solid;
+      color: var(--sklearn-color-unfitted-level-0);
       text-decoration: none;
     }
 
     div.sk-estimator.fitted:hover .sk-estimator-doc-link.fitted:hover,
     .sk-estimator-doc-link.fitted:hover,
-    div.sk-label-container:hover .sk-estimator-doc-link.fitted:hover,
-    .sk-estimator-doc-link.fitted:hover {
+    div.sk-label-container:hover .sk-estimator-doc-link.fitted:hover {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-3);
-      color: var(--sklearn-color-background);
+      border: var(--sklearn-color-fitted-level-0) 1pt solid;
+      color: var(--sklearn-color-fitted-level-0);
       text-decoration: none;
     }
 
@@ -924,46 +2006,700 @@ which supports any cross-validation scheme compatible with scikit-learn.
       border: var(--sklearn-color-fitted-level-3);
     }
 
-    .sk-estimator-doc-link:hover span {
+    .sk-estimator-doc-link:hover span,
+    .sk-estimator-doc-link:focus-visible span {
       display: block;
     }
 
-    /* "?"-specific style due to the `<a>` HTML tag */
+    /* Focus ring round and outside of the small circular icon */
+    .sk-global .sk-estimator-doc-link:focus-visible {
+      border-radius: 1em;
+      outline-offset: 1px;
+    }
 
-    #sk-container-id-2 a.estimator_doc_link {
-      float: right;
-      font-size: 1rem;
-      line-height: 1em;
+    .sk-top-container.sk-global {
+      /* pydata-sphinx-theme hides overflow, so scrolling is disabled.
+       We need to set it to !important and add tabindex="0" in the HTML
+       to allow keyboard-only users to navigate the display. */
+      overflow-x: scroll !important;
+      max-width: 100%;
+    }
+
+    .estimator-table {
+        font-family: monospace;
+    }
+
+    .estimator-table summary {
+        padding: .5rem;
+        cursor: pointer;
+    }
+
+    .estimator-table summary::marker {
+        font-size: 0.7rem;
+    }
+
+    .estimator-table details[open] {
+        padding-left: 0.1rem;
+        padding-right: 0.1rem;
+        padding-bottom: 0.3rem;
+    }
+
+    .estimator-table .parameters-table {
+        margin-left: auto !important;
+        margin-right: auto !important;
+        margin-top: 0;
+    }
+
+    .estimator-table .parameters-table tr:nth-child(odd) {
+        background-color: #fff;
+    }
+
+    .estimator-table .parameters-table tr:nth-child(even) {
+        background-color: #f6f6f6;
+    }
+
+    .estimator-table .parameters-table tr:hover td {
+        background-color: #e0e0e0;
+    }
+
+    .estimator-table table :is(td, th) {
+        border: 1px solid rgba(106, 105, 104, 0.232);
+    }
+
+    /*
+        `table td`is set in notebook with right text-align.
+        We need to overwrite it.
+        Padding added here so params without a doc link look like params
+        with a link.
+    */
+    .estimator-table table td.param {
+        text-align: left;
+        position: relative;
+        padding: .5em;
+    }
+
+    /*
+        When the cell holds a link, the link brings its own padding
+    */
+    .estimator-table table td.param:has(a.param-doc-link) {
+        padding: 0;
+    }
+
+    .user-set td {
+        color:rgb(255, 94, 0);
+        text-align: left !important;
+    }
+
+    .user-set td.value {
+        color:rgb(255, 94, 0);
+        background-color: transparent;
+    }
+
+    .default td, .estimator-table th {
+        color: black;
+        text-align: left !important;
+    }
+
+    td.fitted-att-type {
+        white-space: preserve nowrap;
+    }
+
+    /*
+        Styles for parameter documentation links
+        We need styling for visited so jupyter doesn't overwrite it
+    */
+    a.param-doc-link,
+    a.param-doc-link:link,
+    a.param-doc-link:visited {
+        text-decoration: underline dashed;
+        text-underline-offset: .3em;
+        color: inherit;
+        display: block;
+        padding: .5em;
+    }
+
+    /* "hack" to make the entire area of the cell containing the link clickable */
+    a.param-doc-link::before {
+        position: absolute;
+        content: "";
+        inset: 0;
+    }
+
+    .param-doc-description {
+        display: none;
+        position: absolute;
+        z-index: 9999;
+        left: 0;
+        padding: .5ex;
+        margin-left: 1.5em;
+        color: var(--sklearn-color-text);
+        box-shadow: .3em .3em .4em #999;
+        width: max-content;
+        text-align: left;
+        max-height: 10em;
+        overflow-y: auto;
+
+        /* unfitted */
+        background: var(--sklearn-color-unfitted-level-0);
+        border: thin solid var(--sklearn-color-unfitted-level-3);
+    }
+
+    @supports(position-area: center right) {
+        .param-doc-description {
+        position-area: center right;
+        position: fixed;
+        margin-left: 0;
+        }
+    }
+
+    /* Fitted state for parameter tooltips */
+    .fitted .param-doc-description {
+        /* fitted */
+        background: var(--sklearn-color-fitted-level-0);
+        border: thin solid var(--sklearn-color-fitted-level-3);
+    }
+
+    /* The tooltip is shown on hover and when the link takes keyboard focus. */
+    .param-doc-link:hover .param-doc-description,
+    .param-doc-link:focus .param-doc-description {
+        display: block;
+    }
+
+    .copy-paste-icon {
+        background-image: url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0NDggNTEyIj48IS0tIUZvbnQgQXdlc29tZSBGcmVlIDYuNy4yIGJ5IEBmb250YXdlc29tZSAtIGh0dHBzOi8vZm9udGF3ZXNvbWUuY29tIExpY2Vuc2UgLSBodHRwczovL2ZvbnRhd2Vzb21lLmNvbS9saWNlbnNlL2ZyZWUgQ29weXJpZ2h0IDIwMjUgRm9udGljb25zLCBJbmMuLS0+PHBhdGggZD0iTTIwOCAwTDMzMi4xIDBjMTIuNyAwIDI0LjkgNS4xIDMzLjkgMTQuMWw2Ny45IDY3LjljOSA5IDE0LjEgMjEuMiAxNC4xIDMzLjlMNDQ4IDMzNmMwIDI2LjUtMjEuNSA0OC00OCA0OGwtMTkyIDBjLTI2LjUgMC00OC0yMS41LTQ4LTQ4bDAtMjg4YzAtMjYuNSAyMS41LTQ4IDQ4LTQ4ek00OCAxMjhsODAgMCAwIDY0LTY0IDAgMCAyNTYgMTkyIDAgMC0zMiA2NCAwIDAgNDhjMCAyNi41LTIxLjUgNDgtNDggNDhMNDggNTEyYy0yNi41IDAtNDgtMjEuNS00OC00OEwwIDE3NmMwLTI2LjUgMjEuNS00OCA0OC00OHoiLz48L3N2Zz4=);
+        background-repeat: no-repeat;
+        background-size: 14px 14px;
+        background-position: 0;
+        display: inline-block;
+        width: 14px;
+        height: 14px;
+        cursor: pointer;
+        border: none;
+        padding: 0;
+        background-color: transparent;
+    }
+
+    .features {
       font-family: monospace;
-      background-color: var(--sklearn-color-background);
-      border-radius: 1rem;
-      height: 1rem;
-      width: 1rem;
-      text-decoration: none;
-      /* unfitted */
-      color: var(--sklearn-color-unfitted-level-1);
-      border: var(--sklearn-color-unfitted-level-1) 1pt solid;
+      background-color: var(--sklearn-color-unfitted-level-0);
+      border: 1px dotted var(--sklearn-color-border-box);
+      border-radius: .20em;
+      margin-bottom: 0.5em;
+      font-size: inherit; /* Needed for jupyter */
     }
 
-    #sk-container-id-2 a.estimator_doc_link.fitted {
-      /* fitted */
-      border: var(--sklearn-color-fitted-level-1) 1pt solid;
-      color: var(--sklearn-color-fitted-level-1);
+    .features.fitted {
+      background-color: var(--sklearn-color-fitted-level-0);
     }
 
-    /* On hover */
-    #sk-container-id-2 a.estimator_doc_link:hover {
-      /* unfitted */
-      background-color: var(--sklearn-color-unfitted-level-3);
-      color: var(--sklearn-color-background);
-      text-decoration: none;
+    .features summary {
+      cursor: pointer;
+      margin-bottom: 0;
+      text-align: center;
+      padding: .25em;
     }
 
-    #sk-container-id-2 a.estimator_doc_link.fitted:hover {
-      /* fitted */
-      background-color: var(--sklearn-color-fitted-level-3);
+    .features summary .features-summary-content {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5em;
     }
-    </style><div id="sk-container-id-2" class="sk-top-container"><div class="sk-text-repr-fallback"><pre>KernelRidgeCV(alphas=array([1.e-02, 1.e-01, 1.e+00, 1.e+01, 1.e+02]))</pre><b>In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. <br />On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.</b></div><div class="sk-container" hidden><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-4" type="checkbox" checked><label for="sk-estimator-id-4" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>KernelRidgeCV</div></div><div><span class="sk-estimator-doc-link fitted">i<span>Fitted</span></span></div></label><div class="sk-toggleable__content fitted"><pre>KernelRidgeCV(alphas=array([1.e-02, 1.e-01, 1.e+00, 1.e+01, 1.e+02]))</pre></div> </div></div></div></div>
+
+    .features details[open] > summary {
+      color: var(--sklearn-color-text);
+      background-color: var(--sklearn-color-unfitted-level-2);
+      border-radius: .20em 0 0 0;
+    }
+
+    .features.fitted details[open] > summary {
+      background-color: var(--sklearn-color-fitted-level-2);
+      border-radius: .20em 0 0 0;
+    }
+
+    .features details:hover > summary {
+      margin: 0;
+      background-color: var(--sklearn-color-unfitted-level-2);
+    }
+
+    .features.fitted details:hover > summary {
+      margin: 0;
+      background-color: var(--sklearn-color-fitted-level-2);
+    }
+
+    .features .features-container {
+      max-height: 10em;
+      overflow: auto;
+      scrollbar-width: thin;
+      padding: .25em 0.1rem;
+      background-color: var(--sklearn-color-unfitted-level-0);
+      border-radius: 0 0 .5em .5em;
+    }
+
+    .features.fitted .features-container {
+      background-color: var(--sklearn-color-fitted-level-0);
+    }
+
+    .features .image-container {
+      block-size: 1em;
+      inline-size: 1em;
+      padding: 0;
+      margin: 0%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .features .copy-paste-icon {
+      background-size: 1em 1em;
+      width: 1em;
+      height: 1em;
+      filter: grayscale(100%) opacity(60%);
+    }
+
+    /* The grayscale filter above also applies to the focus ring. Reset it.
+      The copy-paste buttons ring's style lives in estimator.css. */
+    .features .copy-paste-icon:focus-visible {
+      filter: none;
+    }
+
+    .features .features-container table {
+      width: 100%;
+      margin: 0.01em;
+      table-layout: inherit;
+    }
+
+    .features .features-container table tr:nth-child(odd) {
+      background-color: #fff;
+    }
+
+    .features .features-container table tr:nth-child(even) {
+      background-color: #f6f6f6;
+    }
+
+    .features .features-container table tr:hover {
+      background-color: #e0e0e0;
+    }
+
+    .features .features-container table td {
+      text-align: left;
+      padding: 0 0.5em;
+      border: 1px solid rgba(106, 105, 104, 0.232);
+      white-space: nowrap;
+      color: var(--sklearn-color-text);
+    }
+
+    .total_features {
+      display: flex;
+      justify-content: center;
+      margin-top: 0.5em;
+    }
+    </style><body><div id="sk-container-id-2" tabindex="0" role="region" aria-label="KernelRidgeCV estimator diagram" class="sk-top-container sk-global"><div class="sk-text-repr-fallback"><pre>KernelRidgeCV(alphas=array([1.e-02, 1.e-01, 1.e+00, 1.e+01, 1.e+02]))</pre><b>In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. <br />On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.</b></div><div class="sk-container" hidden><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><details class="sk-toggleable" open><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>KernelRidgeCV</span></span><span><span class="sk-estimator-doc-link fitted">i<span>Fitted</span></span></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="">
+            <div class="estimator-table">
+                <details>
+                    <summary>Parameters</summary>
+                    <table class="parameters-table">
+                      <tbody>
+                    
+            <tr class="user-set">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy alphas to clipboard"
+                     onclick="copyToClipboard('alphas',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">alphas</td>
+                <td class="value">array([1.e-02...e+01, 1.e+02])</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernel to clipboard"
+                     onclick="copyToClipboard('kernel',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">kernel</td>
+                <td class="value">&#x27;linear&#x27;</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernel_params to clipboard"
+                     onclick="copyToClipboard('kernel_params',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">kernel_params</td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy solver to clipboard"
+                     onclick="copyToClipboard('solver',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">solver</td>
+                <td class="value">&#x27;eigenvalues&#x27;</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy solver_params to clipboard"
+                     onclick="copyToClipboard('solver_params',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">solver_params</td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy fit_intercept to clipboard"
+                     onclick="copyToClipboard('fit_intercept',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">fit_intercept</td>
+                <td class="value">False</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy cv to clipboard"
+                     onclick="copyToClipboard('cv',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">cv</td>
+                <td class="value">5</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy Y_in_cpu to clipboard"
+                     onclick="copyToClipboard('Y_in_cpu',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">Y_in_cpu</td>
+                <td class="value">False</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy force_cpu to clipboard"
+                     onclick="copyToClipboard('force_cpu',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">force_cpu</td>
+                <td class="value">False</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy warn to clipboard"
+                     onclick="copyToClipboard('warn',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">warn</td>
+                <td class="value">True</td>
+            </tr>
+    
+                      </tbody>
+                    </table>
+                </details>
+            </div>
+    
+            <div class="estimator-table">
+                <details>
+                    <summary>Fitted attributes</summary>
+                    <table class="parameters-table">
+                        <tbody>
+                            <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Value</th>
+                            </tr>
+                        
+           <tr class="default">
+               <td class="param">X_fit_</td>
+               <td class="fitted-att-type">ndarray[float64](10, 20)</td>
+               <td>[[ 1.76, 0.4 , 0.98,...,-0.21, 0.31,-0.85],
+     [-2.55, 0.65, 0.86,..., 1.2 ,-0.39,-0.3 ],
+     [-1.05,-1.42,-1.71,..., 0.3 ,-0.63,-0.36],
+     ...,
+     [-1.49, 0.44, 0.17,...,-1.08,-1.15,-0.44],
+     [-0.5 , 1.93, 0.95,...,-0.69,-0.46, 0.02],
+     [-0.35,-1.37,-0.64,..., 0.82, 2.16, 1.34]]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">best_alphas_</td>
+               <td class="fitted-att-type">ndarray[float64](4,)</td>
+               <td>[  1.  ,  0.01,100.  ,100.  ]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">cv_scores_</td>
+               <td class="fitted-att-type">ndarray[float64](4,)</td>
+               <td>[-0.47,-0.43,-1.27,-0.29]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">dtype_</td>
+               <td class="fitted-att-type">str</td>
+               <td>&#x27;float64&#x27;</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">dual_coef_</td>
+               <td class="fitted-att-type">ndarray[float64](10, 4)</td>
+               <td>[[ 0.02,-0.01, 0.01, 0.01],
+     [ 0.03,-0.05,-0.  ,-0.01],
+     [ 0.07, 0.01, 0.01, 0.  ],
+     ...,
+     [-0.05,-0.04,-0.01,-0.  ],
+     [-0.04, 0.  ,-0.01, 0.01],
+     [ 0.03,-0.09, 0.  , 0.01]]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">n_features_in_</td>
+               <td class="fitted-att-type">int</td>
+               <td>20</td>
+
+
+           </tr>
+    
+                        </tbody>
+                    </table>
+                </details>
+            </div>
+        </div></details></div></div></div></div><script>/*  Authors: The scikit-learn developers
+     SPDX-License-Identifier: BSD-3-Clause
+    */
+
+    function copyToClipboard(text, element) {
+        // Get the parameter prefix from the closest toggleable content
+        const toggleableContent = element.closest('.sk-toggleable__content');
+        const paramPrefix = toggleableContent ? toggleableContent.dataset.paramPrefix : '';
+        const fullParamName = paramPrefix ? `${paramPrefix}${text}` : text;
+
+        const originalStyle = element.style;
+        const computedStyle = window.getComputedStyle(element);
+        const originalWidth = computedStyle.width;
+        const originalHTML = element.innerHTML.replace('Copied!', '');
+
+        navigator.clipboard.writeText(fullParamName)
+            .then(() => {
+                element.style.width = originalWidth;
+                element.style.color = 'green';
+                element.innerHTML = "Copied!";
+
+                setTimeout(() => {
+                    element.innerHTML = originalHTML;
+                    element.style = originalStyle;
+                }, 2000);
+            })
+            .catch(err => {
+                console.error('Failed to copy:', err);
+                element.style.color = 'red';
+                element.innerHTML = "Failed!";
+                setTimeout(() => {
+                    element.innerHTML = originalHTML;
+                    element.style = originalStyle;
+                }, 2000);
+            });
+        return false;
+    }
+
+    document.querySelectorAll('.copy-paste-icon').forEach(function(element) {
+        const toggleableContent = element.closest('.sk-toggleable__content');
+        const paramPrefix = toggleableContent ? toggleableContent.dataset.paramPrefix : '';
+
+        const parent = element.parentElement;
+        if (!parent || !parent.nextElementSibling) {
+            console.warn('Expected copy-paste icon is missing from the DOM structure');
+            return;
+        }
+
+        const paramName = element.parentElement.nextElementSibling
+            .textContent.trim().split(' ')[0];
+        const fullParamName = paramPrefix ? `${paramPrefix}${paramName}` : paramName;
+
+        element.setAttribute('title', fullParamName);
+    });
+
+    /**
+     * Copy the list of feature names formatted as a Python list.
+     *
+     * @param {HTMLElement} element - The copy button inside a `.features` block; its siblings
+     *   contain a `details` element and a table containing feature named.
+     * @returns {boolean} Always returns `false` so callers can prevent the default click behavior.
+     */
+    function copyFeatureNamesToClipboard(element) {
+        var detailsElem = element.closest('.features').querySelector('details');
+        var wasOpen = detailsElem.open;
+        detailsElem.open = true;
+        var content = element.closest('.features').querySelector('tbody')
+                      .innerText.trim();
+        if (!wasOpen) detailsElem.open = false;
+        const rows = content.split('\n').map(row => `    "${row}"`);
+        const formattedText = `[\n${rows.join(',\n')},\n]`;
+        const originalHTML = element.innerHTML.replace('✔', '');
+        const originalStyle = element.style;
+        const copyMark = document.createElement('span');
+        copyMark.innerHTML = '✔';
+        copyMark.style.color = 'blue';
+        copyMark.style.fontSize = '1em';
+
+        navigator.clipboard.writeText(formattedText)
+            .then(() => {
+                /* Hide only the icon image: display none would remove the
+                 * focused button and drop keyboard focus to the page body. */
+                element.style.backgroundImage = 'none';
+                element.appendChild(copyMark);
+
+                setTimeout(() => {
+                    copyMark.remove();
+                    element.innerHTML = originalHTML;
+                    element.style.backgroundImage = '';
+                    element.style = originalStyle;
+                }, 1000);
+            })
+            .catch(err => {
+                console.error('Failed to copy:', err);
+                element.style.color = 'orange';
+                element.innerHTML = "Failed!";
+                setTimeout(() => {
+                    element.innerHTML = originalHTML;
+                    element.style = originalStyle;
+                }, 1000);
+            });
+        return false;
+    }
+
+    /* Prevent keys pressed inside a diagram from triggering notebook actions
+     * (entering edit mode, moving the cell selection, scrolling the notebook).
+     * The listener is on `window` in the capture phase because the notebook
+     * processes its shortcuts on the document during capture, before any
+     * listener attached inside the page body would run.
+     */
+    if (!window.skEstimatorKeydownGuard) {
+        window.skEstimatorKeydownGuard = true;
+        window.addEventListener('keydown', function(event) {
+            const container = event.target instanceof Element
+                ? event.target.closest('.sk-top-container') : null;
+            if (container === null) {
+                return;
+            }
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.stopPropagation();
+                /* Space only has a native action on summaries and buttons.
+                 * Anywhere else its default is to scroll the notebook, which
+                 * moves the focused element out of view. */
+                if (event.key === ' ' && !event.target.matches('summary, button')) {
+                    event.preventDefault();
+                }
+            } else if (event.key === 'Escape') {
+                /* Step back out to the diagram itself, so the keyboard position
+                 * stays inside it instead of dropping to the page body. */
+                event.target.blur();
+                container.focus();
+                event.stopPropagation();
+            }
+        }, true);
+    }
+
+    /**
+     * Adapted from Skrub
+     * https://github.com/skrub-data/skrub/blob/403466d1d5d4dc76a7ef569b3f8228db59a31dc3/skrub/_reporting/_data/templates/report.js#L789
+     * @returns "light" or "dark"
+     */
+    function detectTheme(element) {
+        const body = document.querySelector('body');
+
+        // Check VSCode theme
+        const themeKindAttr = body.getAttribute('data-vscode-theme-kind');
+        const themeNameAttr = body.getAttribute('data-vscode-theme-name');
+
+        if (themeKindAttr && themeNameAttr) {
+            const themeKind = themeKindAttr.toLowerCase();
+            const themeName = themeNameAttr.toLowerCase();
+
+            if (themeKind.includes("dark") || themeName.includes("dark")) {
+                return "dark";
+            }
+            if (themeKind.includes("light") || themeName.includes("light")) {
+                return "light";
+            }
+        }
+
+        // Check Jupyter theme
+        if (body.getAttribute('data-jp-theme-light') === 'false') {
+            return 'dark';
+        } else if (body.getAttribute('data-jp-theme-light') === 'true') {
+            return 'light';
+        }
+
+        // Guess based on a parent element's color
+        const color = window.getComputedStyle(element.parentNode, null).getPropertyValue('color');
+        const match = color.match(/^rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)\s*$/i);
+        if (match) {
+            const [r, g, b] = [
+                parseFloat(match[1]),
+                parseFloat(match[2]),
+                parseFloat(match[3])
+            ];
+
+            // https://en.wikipedia.org/wiki/HSL_and_HSV#Lightness
+            const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+
+            if (luma > 180) {
+                // If the text is very bright we have a dark theme
+                return 'dark';
+            }
+            if (luma < 75) {
+                // If the text is very dark we have a light theme
+                return 'light';
+            }
+            // Otherwise fall back to the next heuristic.
+        }
+
+        // Fallback to system preference
+        return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+
+    function forceTheme(elementId) {
+        const estimatorElement = document.querySelector(`#${elementId}`);
+        if (estimatorElement === null) {
+            console.error(`Element with id ${elementId} not found.`);
+        } else {
+            const theme = detectTheme(estimatorElement);
+            estimatorElement.classList.add(theme);
+        }
+    }
+
+    forceTheme('sk-container-id-2');</script></body>
     </div>
     <br />
     <br />
@@ -993,7 +2729,7 @@ KernelRidgeCV returns a separate best alpha per target.
 
 .. rst-class:: sphx-glr-timing
 
-   **Total running time of the script:** (0 minutes 0.046 seconds)
+   **Total running time of the script:** (0 minutes 0.076 seconds)
 
 
 .. _sphx_glr_download__auto_examples_kernel_ridge_plot_kernel_ridge_cv.py:

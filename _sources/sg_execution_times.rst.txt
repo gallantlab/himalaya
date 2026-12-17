@@ -6,7 +6,7 @@
 
 Computation times
 =================
-**06:10.159** total execution time for 9 files **from all galleries**:
+**04:18.328** total execution time for 9 files **from all galleries**:
 
 .. container::
 
@@ -33,29 +33,29 @@ Computation times
      - Time
      - Mem (MB)
    * - :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_1_sklearn_api.py` (``../examples/multiple_kernel_ridge/plot_mkr_1_sklearn_api.py``)
-     - 02:05.183
+     - 01:35.704
      - 0.0
    * - :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_0_random_search.py` (``../examples/multiple_kernel_ridge/plot_mkr_0_random_search.py``)
-     - 01:37.451
-     - 0.0
-   * - :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_2_solvers.py` (``../examples/multiple_kernel_ridge/plot_mkr_2_solvers.py``)
-     - 01:07.068
+     - 01:18.984
      - 0.0
    * - :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_3_path.py` (``../examples/multiple_kernel_ridge/plot_mkr_3_path.py``)
-     - 00:55.950
+     - 00:46.210
+     - 0.0
+   * - :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_2_solvers.py` (``../examples/multiple_kernel_ridge/plot_mkr_2_solvers.py``)
+     - 00:27.460
      - 0.0
    * - :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_5_refine_results.py` (``../examples/multiple_kernel_ridge/plot_mkr_5_refine_results.py``)
-     - 00:20.857
+     - 00:07.951
      - 0.0
    * - :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_4_refit_from_deltas.py` (``../examples/multiple_kernel_ridge/plot_mkr_4_refit_from_deltas.py``)
-     - 00:03.586
+     - 00:01.924
      - 0.0
    * - :ref:`sphx_glr__auto_examples_kernel_ridge_plot_kernel_ridge_cv.py` (``../examples/kernel_ridge/plot_kernel_ridge_cv.py``)
-     - 00:00.046
+     - 00:00.076
      - 0.0
    * - :ref:`sphx_glr__auto_examples_kernel_ridge_plot_kernel_ridge.py` (``../examples/kernel_ridge/plot_kernel_ridge.py``)
-     - 00:00.013
+     - 00:00.012
      - 0.0
    * - :ref:`sphx_glr__auto_examples_kernel_ridge_plot_model_on_gpu.py.py` (``../examples/kernel_ridge/plot_model_on_gpu.py.py``)
-     - 00:00.005
+     - 00:00.007
      - 0.0

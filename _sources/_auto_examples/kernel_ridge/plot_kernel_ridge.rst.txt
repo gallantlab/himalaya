@@ -81,7 +81,7 @@ scikit-learn estimator, with similar parameters and methods.
 
  .. code-block:: none
 
-    7.549516567451064e-15
+    1.4210854715202004e-14
 
 
 
@@ -110,9 +110,9 @@ average score over targets.
 
  .. code-block:: none
 
-    0.9997684626276714
-    [0.99972049 0.99988909 0.99985809 0.99960618]
-    0.9997684626276713
+    0.9994290048841492
+    [0.99940329 0.99927525 0.99978971 0.99924777]
+    0.9994290048841492
 
 
 
@@ -120,7 +120,7 @@ average score over targets.
 
 .. rst-class:: sphx-glr-timing
 
-   **Total running time of the script:** (0 minutes 0.013 seconds)
+   **Total running time of the script:** (0 minutes 0.012 seconds)
 
 
 .. _sphx_glr_download__auto_examples_kernel_ridge_plot_kernel_ridge.py:

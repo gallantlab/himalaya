@@ -4,6 +4,10 @@ Gallery of examples
 ===================
 
 
+.. raw:: html
+
+  <div id='sg-tag-list' class='sphx-glr-tag-list'></div>
+
 
 .. raw:: html
 
@@ -21,6 +25,10 @@ Kernel ridge
 ------------
 
 
+.. raw:: html
+
+  <div id='sg-tag-list' class='sphx-glr-tag-list'></div>
+
 
 .. raw:: html
 
@@ -37,7 +45,7 @@ Kernel ridge
   .. image:: /_auto_examples/kernel_ridge/images/thumb/sphx_glr_plot_kernel_ridge_thumb.png
     :alt:
 
-  :ref:`sphx_glr__auto_examples_kernel_ridge_plot_kernel_ridge.py`
+  :doc:`/_auto_examples/kernel_ridge/plot_kernel_ridge`
 
 .. raw:: html
 
@@ -54,7 +62,7 @@ Kernel ridge
   .. image:: /_auto_examples/kernel_ridge/images/thumb/sphx_glr_plot_kernel_ridge_cv_thumb.png
     :alt:
 
-  :ref:`sphx_glr__auto_examples_kernel_ridge_plot_kernel_ridge_cv.py`
+  :doc:`/_auto_examples/kernel_ridge/plot_kernel_ridge_cv`
 
 .. raw:: html
 
@@ -71,7 +79,7 @@ Kernel ridge
   .. image:: /_auto_examples/kernel_ridge/images/thumb/sphx_glr_plot_model_on_gpu.py_thumb.png
     :alt:
 
-  :ref:`sphx_glr__auto_examples_kernel_ridge_plot_model_on_gpu.py.py`
+  :doc:`/_auto_examples/kernel_ridge/plot_model_on_gpu.py`
 
 .. raw:: html
 
@@ -89,6 +97,10 @@ Multiple-kernel ridge
 ---------------------
 
 
+.. raw:: html
+
+  <div id='sg-tag-list' class='sphx-glr-tag-list'></div>
+
 
 .. raw:: html
 
@@ -105,7 +117,7 @@ Multiple-kernel ridge
   .. image:: /_auto_examples/multiple_kernel_ridge/images/thumb/sphx_glr_plot_mkr_0_random_search_thumb.png
     :alt:
 
-  :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_0_random_search.py`
+  :doc:`/_auto_examples/multiple_kernel_ridge/plot_mkr_0_random_search`
 
 .. raw:: html
 
@@ -122,7 +134,7 @@ Multiple-kernel ridge
   .. image:: /_auto_examples/multiple_kernel_ridge/images/thumb/sphx_glr_plot_mkr_1_sklearn_api_thumb.png
     :alt:
 
-  :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_1_sklearn_api.py`
+  :doc:`/_auto_examples/multiple_kernel_ridge/plot_mkr_1_sklearn_api`
 
 .. raw:: html
 
@@ -139,7 +151,7 @@ Multiple-kernel ridge
   .. image:: /_auto_examples/multiple_kernel_ridge/images/thumb/sphx_glr_plot_mkr_2_solvers_thumb.png
     :alt:
 
-  :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_2_solvers.py`
+  :doc:`/_auto_examples/multiple_kernel_ridge/plot_mkr_2_solvers`
 
 .. raw:: html
 
@@ -156,7 +168,7 @@ Multiple-kernel ridge
   .. image:: /_auto_examples/multiple_kernel_ridge/images/thumb/sphx_glr_plot_mkr_3_path_thumb.png
     :alt:
 
-  :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_3_path.py`
+  :doc:`/_auto_examples/multiple_kernel_ridge/plot_mkr_3_path`
 
 .. raw:: html
 
@@ -173,7 +185,7 @@ Multiple-kernel ridge
   .. image:: /_auto_examples/multiple_kernel_ridge/images/thumb/sphx_glr_plot_mkr_4_refit_from_deltas_thumb.png
     :alt:
 
-  :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_4_refit_from_deltas.py`
+  :doc:`/_auto_examples/multiple_kernel_ridge/plot_mkr_4_refit_from_deltas`
 
 .. raw:: html
 
@@ -190,7 +202,7 @@ Multiple-kernel ridge
   .. image:: /_auto_examples/multiple_kernel_ridge/images/thumb/sphx_glr_plot_mkr_5_refine_results_thumb.png
     :alt:
 
-  :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_5_refine_results.py`
+  :doc:`/_auto_examples/multiple_kernel_ridge/plot_mkr_5_refine_results`
 
 .. raw:: html
 

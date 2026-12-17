@@ -5,16 +5,18 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Multiple-kernel ridge &#8212; Himalaya 0.4.11 documentation</title>
+    <title>Multiple-kernel ridge &#8212; Himalaya 0.4.12 documentation</title>
     <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=03e43079" />
-    <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=e9c93658" />
-    <link rel="stylesheet" type="text/css" href="../../_static/sg_gallery.css?v=d2d258e8" />
+    <link rel="stylesheet" type="text/css" href="../../_static/basic.css?v=b08954a9" />
+    <link rel="stylesheet" type="text/css" href="../../_static/alabaster.css?v=1c73c1a6" />
+    <link rel="stylesheet" type="text/css" href="../../_static/sg_gallery.css?v=c83e6b79" />
     <link rel="stylesheet" type="text/css" href="../../_static/sg_gallery-binder.css?v=f4aeca0c" />
     <link rel="stylesheet" type="text/css" href="../../_static/sg_gallery-dataframe.css?v=2082cf3c" />
     <link rel="stylesheet" type="text/css" href="../../_static/sg_gallery-rendered-html.css?v=1277b6f3" />
-    <script src="../../_static/documentation_options.js?v=475c965b"></script>
-    <script src="../../_static/doctools.js?v=9a2dae69"></script>
-    <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../../_static/documentation_options.js?v=70a41c31"></script>
+    <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../_static/sg-tags.js?v=d80f6fa4"></script>
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
     <link rel="next" title="Multiple-kernel ridge with scikit-learn API" href="plot_mkr_1_sklearn_api.html" />
@@ -107,23 +109,21 @@ to download the full example code.</p>
 <span id="sphx-glr-auto-examples-multiple-kernel-ridge-plot-mkr-0-random-search-py"></span><h1>Multiple-kernel ridge<a class="headerlink" href="#multiple-kernel-ridge" title="Link to this heading">¶</a></h1>
 <p>This example demonstrates how to solve multiple kernel ridge regression.
 It uses random search and cross validation to select optimal hyperparameters.</p>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib.pyplot</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">plt</span>
-
-<span class="kn">from</span><span class="w"> </span><span class="nn">himalaya.backend</span><span class="w"> </span><span class="kn">import</span> <span class="n">set_backend</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">himalaya.kernel_ridge</span><span class="w"> </span><span class="kn">import</span> <span class="n">solve_multiple_kernel_ridge_random_search</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">himalaya.kernel_ridge</span><span class="w"> </span><span class="kn">import</span> <span class="n">predict_and_score_weighted_kernel_ridge</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">himalaya.utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">generate_multikernel_dataset</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">himalaya.scoring</span><span class="w"> </span><span class="kn">import</span> <span class="n">r2_score_split</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">himalaya.viz</span><span class="w"> </span><span class="kn">import</span> <span class="n">plot_alphas_diagnostic</span>
-</pre></div>
-</div>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span><span class="w">
+</span><span class="kn">import</span><span class="w"> </span><span class="nn">matplotlib</span><span class="nn">.</span><span class="nn">pyplot</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">plt</span><span class="w">
+</span><span class="w">
+</span><span class="kn">from</span><span class="w"> </span><span class="nn">himalaya</span><span class="nn">.</span><span class="nn">backend</span><span class="w"> </span><span class="kn">import</span> <a class="sphx-glr-backref-module-himalaya-backend sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.backend.set_backend.html#himalaya.backend.set_backend" title="himalaya.backend.set_backend"><span class="n">set_backend</span></a><span class="w">
+</span><span class="kn">from</span><span class="w"> </span><span class="nn">himalaya</span><span class="nn">.</span><span class="nn">kernel_ridge</span><span class="w"> </span><span class="kn">import</span> <a class="sphx-glr-backref-module-himalaya-kernel_ridge sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.kernel_ridge.solve_multiple_kernel_ridge_random_search.html#himalaya.kernel_ridge.solve_multiple_kernel_ridge_random_search" title="himalaya.kernel_ridge.solve_multiple_kernel_ridge_random_search"><span class="n">solve_multiple_kernel_ridge_random_search</span></a><span class="w">
+</span><span class="kn">from</span><span class="w"> </span><span class="nn">himalaya</span><span class="nn">.</span><span class="nn">kernel_ridge</span><span class="w"> </span><span class="kn">import</span> <a class="sphx-glr-backref-module-himalaya-kernel_ridge sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.kernel_ridge.predict_and_score_weighted_kernel_ridge.html#himalaya.kernel_ridge.predict_and_score_weighted_kernel_ridge" title="himalaya.kernel_ridge.predict_and_score_weighted_kernel_ridge"><span class="n">predict_and_score_weighted_kernel_ridge</span></a><span class="w">
+</span><span class="kn">from</span><span class="w"> </span><span class="nn">himalaya</span><span class="nn">.</span><span class="nn">utils</span><span class="w"> </span><span class="kn">import</span> <a class="sphx-glr-backref-module-himalaya-utils sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.utils.generate_multikernel_dataset.html#himalaya.utils.generate_multikernel_dataset" title="himalaya.utils.generate_multikernel_dataset"><span class="n">generate_multikernel_dataset</span></a><span class="w">
+</span><span class="kn">from</span><span class="w"> </span><span class="nn">himalaya</span><span class="nn">.</span><span class="nn">scoring</span><span class="w"> </span><span class="kn">import</span> <a class="sphx-glr-backref-module-himalaya-scoring sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.scoring.r2_score_split.html#himalaya.scoring.r2_score_split" title="himalaya.scoring.r2_score_split"><span class="n">r2_score_split</span></a><span class="w">
+</span><span class="kn">from</span><span class="w"> </span><span class="nn">himalaya</span><span class="nn">.</span><span class="nn">viz</span><span class="w"> </span><span class="kn">import</span> <a class="sphx-glr-backref-module-himalaya-viz sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.viz.plot_alphas_diagnostic.html#himalaya.viz.plot_alphas_diagnostic" title="himalaya.viz.plot_alphas_diagnostic"><span class="n">plot_alphas_diagnostic</span></a><span class="w">
+</span></pre></div></div>
 <p>In this example, we use the <code class="docutils literal notranslate"><span class="pre">cupy</span></code> backend, and fit the model on GPU.</p>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="n">backend</span> <span class="o">=</span> <span class="n">set_backend</span><span class="p">(</span><span class="s2">&quot;cupy&quot;</span><span class="p">,</span> <span class="n">on_error</span><span class="o">=</span><span class="s2">&quot;warn&quot;</span><span class="p">)</span>
-</pre></div>
-</div>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><span class="n">backend</span> <span class="o">=</span> <a class="sphx-glr-backref-module-himalaya-backend sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.backend.set_backend.html#himalaya.backend.set_backend" title="himalaya.backend.set_backend"><span class="n">set_backend</span></a><span class="p">(</span><span class="s2">&quot;</span><span class="s2">cupy</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">on_error</span><span class="o">=</span><span class="s2">&quot;</span><span class="s2">warn</span><span class="s2">&quot;</span><span class="p">)</span><span class="w">
+</span></pre></div></div>
 <div class="sphx-glr-script-out highlight-none notranslate"><div class="highlight"><pre><span></span>/home/runner/work/himalaya/himalaya/himalaya/backend/_utils.py:66: UserWarning: Setting backend to cupy failed: Cupy not installed..Falling back to numpy backend.
-  warnings.warn(f&quot;Setting backend to {backend} failed: {str(error)}.&quot;
+  warnings.warn(f"Setting backend to {backend} failed: {str(error)}."
 </pre></div>
 </div>
 <section id="generate-a-random-dataset">
@@ -134,41 +134,39 @@ It uses random search and cross validation to select optimal hyperparameters.</p
 <li><p>Y_train : array of shape (n_samples_train, n_targets)</p></li>
 <li><p>Y_test : array of shape (n_samples_test, n_targets)</p></li>
 </ul>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="n">n_kernels</span> <span class="o">=</span> <span class="mi">3</span>
-<span class="n">n_targets</span> <span class="o">=</span> <span class="mi">50</span>
-<span class="n">kernel_weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">tile</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">0.3</span><span class="p">,</span> <span class="mf">0.2</span><span class="p">])[</span><span class="kc">None</span><span class="p">],</span> <span class="p">(</span><span class="n">n_targets</span><span class="p">,</span> <span class="mi">1</span><span class="p">))</span>
-
-<span class="p">(</span><span class="n">X_train</span><span class="p">,</span> <span class="n">X_test</span><span class="p">,</span> <span class="n">Y_train</span><span class="p">,</span> <span class="n">Y_test</span><span class="p">,</span>
- <span class="n">kernel_weights</span><span class="p">,</span> <span class="n">n_features_list</span><span class="p">)</span> <span class="o">=</span> <span class="n">generate_multikernel_dataset</span><span class="p">(</span>
-     <span class="n">n_kernels</span><span class="o">=</span><span class="n">n_kernels</span><span class="p">,</span> <span class="n">n_targets</span><span class="o">=</span><span class="n">n_targets</span><span class="p">,</span> <span class="n">n_samples_train</span><span class="o">=</span><span class="mi">600</span><span class="p">,</span>
-     <span class="n">n_samples_test</span><span class="o">=</span><span class="mi">300</span><span class="p">,</span> <span class="n">kernel_weights</span><span class="o">=</span><span class="n">kernel_weights</span><span class="p">,</span> <span class="n">random_state</span><span class="o">=</span><span class="mi">42</span><span class="p">)</span>
-
-<span class="n">feature_names</span> <span class="o">=</span> <span class="p">[</span><span class="sa">f</span><span class="s2">&quot;Feature space </span><span class="si">{</span><span class="n">ii</span><span class="si">}</span><span class="s2">&quot;</span> <span class="k">for</span> <span class="n">ii</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">n_features_list</span><span class="p">))]</span>
-
-<span class="c1"># Find the start and end of each feature space X in Xs</span>
-<span class="n">start_and_end</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">([[</span><span class="mi">0</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">n_features_list</span><span class="p">)])</span>
-<span class="n">slices</span> <span class="o">=</span> <span class="p">[</span>
-    <span class="nb">slice</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">end</span><span class="p">)</span>
-    <span class="k">for</span> <span class="n">start</span><span class="p">,</span> <span class="n">end</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">start_and_end</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">start_and_end</span><span class="p">[</span><span class="mi">1</span><span class="p">:])</span>
-<span class="p">]</span>
-<span class="n">Xs_train</span> <span class="o">=</span> <span class="p">[</span><span class="n">X_train</span><span class="p">[:,</span> <span class="n">slic</span><span class="p">]</span> <span class="k">for</span> <span class="n">slic</span> <span class="ow">in</span> <span class="n">slices</span><span class="p">]</span>
-<span class="n">Xs_test</span> <span class="o">=</span> <span class="p">[</span><span class="n">X_test</span><span class="p">[:,</span> <span class="n">slic</span><span class="p">]</span> <span class="k">for</span> <span class="n">slic</span> <span class="ow">in</span> <span class="n">slices</span><span class="p">]</span>
-</pre></div>
-</div>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_kernels</span></a> <span class="o">=</span> <span class="mi">3</span><span class="w">
+</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets</span></a> <span class="o">=</span> <span class="mi">50</span><span class="w">
+</span><span class="n">kernel_weights</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">tile</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="p">[</span><span class="mf">0.5</span><span class="p">,</span> <span class="mf">0.3</span><span class="p">,</span> <span class="mf">0.2</span><span class="p">]</span><span class="p">)</span><span class="p">[</span><span class="kc">None</span><span class="p">]</span><span class="p">,</span> <span class="p">(</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets</span></a><span class="p">,</span> <span class="mi">1</span><span class="p">)</span><span class="p">)</span><span class="w">
+</span><span class="w">
+</span><span class="p">(</span><span class="n">X_train</span><span class="p">,</span> <span class="n">X_test</span><span class="p">,</span> <span class="n">Y_train</span><span class="p">,</span> <span class="n">Y_test</span><span class="p">,</span><span class="w">
+</span> <span class="n">kernel_weights</span><span class="p">,</span> <span class="n">n_features_list</span><span class="p">)</span> <span class="o">=</span> <a class="sphx-glr-backref-module-himalaya-utils sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.utils.generate_multikernel_dataset.html#himalaya.utils.generate_multikernel_dataset" title="himalaya.utils.generate_multikernel_dataset"><span class="n">generate_multikernel_dataset</span></a><span class="p">(</span><span class="w">
+</span>     <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_kernels</span></a><span class="o">=</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_kernels</span></a><span class="p">,</span> <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets</span></a><span class="o">=</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets</span></a><span class="p">,</span> <span class="n">n_samples_train</span><span class="o">=</span><span class="mi">600</span><span class="p">,</span><span class="w">
+</span>     <span class="n">n_samples_test</span><span class="o">=</span><span class="mi">300</span><span class="p">,</span> <span class="n">kernel_weights</span><span class="o">=</span><span class="n">kernel_weights</span><span class="p">,</span> <span class="n">random_state</span><span class="o">=</span><span class="mi">42</span><span class="p">)</span><span class="w">
+</span><span class="w">
+</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="list"><span class="n">feature_names</span></a> <span class="o">=</span> <span class="p">[</span><span class="sa">f</span><span class="s2">&quot;</span><span class="s2">Feature space </span><span class="si">{</span><span class="n">ii</span><span class="si">}</span><span class="s2">&quot;</span> <span class="k">for</span> <span class="n">ii</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">n_features_list</span><span class="p">)</span><span class="p">)</span><span class="p">]</span><span class="w">
+</span><span class="w">
+</span><span class="c1"># Find the start and end of each feature space X in Xs</span><span class="w">
+</span><span class="n">start_and_end</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span><span class="p">[</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">n_features_list</span><span class="p">)</span><span class="p">]</span><span class="p">)</span><span class="w">
+</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="list"><span class="n">slices</span></a> <span class="o">=</span> <span class="p">[</span><span class="w">
+</span>    <span class="nb">slice</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">end</span><span class="p">)</span><span class="w">
+</span>    <span class="k">for</span> <span class="n">start</span><span class="p">,</span> <span class="n">end</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">start_and_end</span><span class="p">[</span><span class="p">:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="p">,</span> <span class="n">start_and_end</span><span class="p">[</span><span class="mi">1</span><span class="p">:</span><span class="p">]</span><span class="p">)</span><span class="w">
+</span><span class="p">]</span><span class="w">
+</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="list"><span class="n">Xs_train</span></a> <span class="o">=</span> <span class="p">[</span><span class="n">X_train</span><span class="p">[</span><span class="p">:</span><span class="p">,</span> <span class="n">slic</span><span class="p">]</span> <span class="k">for</span> <span class="n">slic</span> <span class="ow">in</span> <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="list"><span class="n">slices</span></a><span class="p">]</span><span class="w">
+</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="list"><span class="n">Xs_test</span></a> <span class="o">=</span> <span class="p">[</span><span class="n">X_test</span><span class="p">[</span><span class="p">:</span><span class="p">,</span> <span class="n">slic</span><span class="p">]</span> <span class="k">for</span> <span class="n">slic</span> <span class="ow">in</span> <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="list"><span class="n">slices</span></a><span class="p">]</span><span class="w">
+</span></pre></div></div>
 </section>
 <section id="precompute-the-linear-kernels">
 <h2>Precompute the linear kernels<a class="headerlink" href="#precompute-the-linear-kernels" title="Link to this heading">¶</a></h2>
 <p>We also cast them to float32.</p>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="n">Ks_train</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">stack</span><span class="p">([</span><span class="n">X_train</span> <span class="o">@</span> <span class="n">X_train</span><span class="o">.</span><span class="n">T</span> <span class="k">for</span> <span class="n">X_train</span> <span class="ow">in</span> <span class="n">Xs_train</span><span class="p">])</span>
-<span class="n">Ks_train</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">Ks_train</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">backend</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
-<span class="n">Y_train</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">Y_train</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">backend</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
-
-<span class="n">Ks_test</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">stack</span><span class="p">(</span>
-    <span class="p">[</span><span class="n">X_test</span> <span class="o">@</span> <span class="n">X_train</span><span class="o">.</span><span class="n">T</span> <span class="k">for</span> <span class="n">X_train</span><span class="p">,</span> <span class="n">X_test</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">Xs_train</span><span class="p">,</span> <span class="n">Xs_test</span><span class="p">)])</span>
-<span class="n">Ks_test</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">Ks_test</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">backend</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
-<span class="n">Y_test</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">Y_test</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">backend</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
-</pre></div>
-</div>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><span class="n">Ks_train</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">stack</span><span class="p">(</span><span class="p">[</span><span class="n">X_train</span> <span class="o">&#64;</span> <span class="n">X_train</span><span class="o">.</span><span class="n">T</span> <span class="k">for</span> <span class="n">X_train</span> <span class="ow">in</span> <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="list"><span class="n">Xs_train</span></a><span class="p">]</span><span class="p">)</span><span class="w">
+</span><span class="n">Ks_train</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">Ks_train</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">backend</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span><span class="w">
+</span><span class="n">Y_train</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">Y_train</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">backend</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span><span class="w">
+</span><span class="w">
+</span><span class="n">Ks_test</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">stack</span><span class="p">(</span><span class="w">
+</span>    <span class="p">[</span><span class="n">X_test</span> <span class="o">&#64;</span> <span class="n">X_train</span><span class="o">.</span><span class="n">T</span> <span class="k">for</span> <span class="n">X_train</span><span class="p">,</span> <span class="n">X_test</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="list"><span class="n">Xs_train</span></a><span class="p">,</span> <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="list"><span class="n">Xs_test</span></a><span class="p">)</span><span class="p">]</span><span class="p">)</span><span class="w">
+</span><span class="n">Ks_test</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">Ks_test</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">backend</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span><span class="w">
+</span><span class="n">Y_test</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">Y_test</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">backend</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span><span class="w">
+</span></pre></div></div>
 </section>
 <section id="run-the-solver-using-random-search">
 <h2>Run the solver, using random search<a class="headerlink" href="#run-the-solver-using-random-search" title="Link to this heading">¶</a></h2>
@@ -178,28 +176,24 @@ we need to sample the hyperparameter space (i.e. increasing <code class="docutil
 <p>Here we use 100 iterations to have a reasonably fast example (~40 sec).
 To have a better convergence, we probably need more iterations.
 Note that there is currently no stopping criterion in this method.</p>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="n">n_iter</span> <span class="o">=</span> <span class="mi">100</span>
-</pre></div>
-</div>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_iter</span></a> <span class="o">=</span> <span class="mi">100</span><span class="w">
+</span></pre></div></div>
 <p>Grid of regularization parameters.</p>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="n">alphas</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">logspace</span><span class="p">(</span><span class="o">-</span><span class="mi">10</span><span class="p">,</span> <span class="mi">10</span><span class="p">,</span> <span class="mi">21</span><span class="p">)</span>
-</pre></div>
-</div>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><span class="n">alphas</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">logspace</span><span class="p">(</span><span class="o">-</span><span class="mi">10</span><span class="p">,</span> <span class="mi">10</span><span class="p">,</span> <span class="mi">21</span><span class="p">)</span><span class="w">
+</span></pre></div></div>
 <p>Batch parameters are used to reduce the necessary GPU memory. A larger value
 will be a bit faster, but the solver might crash if it runs out of memory.
 Optimal values depend on the size of your dataset.</p>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="n">n_targets_batch</span> <span class="o">=</span> <span class="mi">1000</span>
-<span class="n">n_alphas_batch</span> <span class="o">=</span> <span class="mi">20</span>
-</pre></div>
-</div>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets_batch</span></a> <span class="o">=</span> <span class="mi">1000</span><span class="w">
+</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_alphas_batch</span></a> <span class="o">=</span> <span class="mi">20</span><span class="w">
+</span></pre></div></div>
 <p>If <code class="docutils literal notranslate"><span class="pre">return_weights</span> <span class="pre">==</span> <span class="pre">&quot;dual&quot;</span></code>, the solver will use more memory.
 To mitigate this, you can reduce <code class="docutils literal notranslate"><span class="pre">n_targets_batch</span></code> in the refit
 using <code class="docutils literal notranslate"><span class="pre">`n_targets_batch_refit</span></code>.
 If you don’t need the dual weights, use <code class="docutils literal notranslate"><span class="pre">return_weights</span> <span class="pre">=</span> <span class="pre">None</span></code>.</p>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="n">return_weights</span> <span class="o">=</span> <span class="s1">&#39;dual&#39;</span>
-<span class="n">n_targets_batch_refit</span> <span class="o">=</span> <span class="mi">200</span>
-</pre></div>
-</div>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="str"><span class="n">return_weights</span></a> <span class="o">=</span> <span class="s1">'</span><span class="s1">dual</span><span class="s1">'</span><span class="w">
+</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets_batch_refit</span></a> <span class="o">=</span> <span class="mi">200</span><span class="w">
+</span></pre></div></div>
 <p>Run the solver. For each iteration, it will:</p>
 <ul class="simple">
 <li><p>sample kernel weights from a Dirichlet distribution</p></li>
@@ -212,173 +206,168 @@ target and the entire dataset</p></li>
 <li><p>return for each target the log kernel weights leading to the best CV score
 (and the best weights if necessary)</p></li>
 </ul>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="n">results</span> <span class="o">=</span> <span class="n">solve_multiple_kernel_ridge_random_search</span><span class="p">(</span>
-    <span class="n">Ks</span><span class="o">=</span><span class="n">Ks_train</span><span class="p">,</span>
-    <span class="n">Y</span><span class="o">=</span><span class="n">Y_train</span><span class="p">,</span>
-    <span class="n">n_iter</span><span class="o">=</span><span class="n">n_iter</span><span class="p">,</span>
-    <span class="n">alphas</span><span class="o">=</span><span class="n">alphas</span><span class="p">,</span>
-    <span class="n">n_targets_batch</span><span class="o">=</span><span class="n">n_targets_batch</span><span class="p">,</span>
-    <span class="n">return_weights</span><span class="o">=</span><span class="n">return_weights</span><span class="p">,</span>
-    <span class="n">n_alphas_batch</span><span class="o">=</span><span class="n">n_alphas_batch</span><span class="p">,</span>
-    <span class="n">n_targets_batch_refit</span><span class="o">=</span><span class="n">n_targets_batch_refit</span><span class="p">,</span>
-    <span class="n">jitter_alphas</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<span class="p">)</span>
-</pre></div>
-</div>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="list"><span class="n">results</span></a> <span class="o">=</span> <a class="sphx-glr-backref-module-himalaya-kernel_ridge sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.kernel_ridge.solve_multiple_kernel_ridge_random_search.html#himalaya.kernel_ridge.solve_multiple_kernel_ridge_random_search" title="himalaya.kernel_ridge.solve_multiple_kernel_ridge_random_search"><span class="n">solve_multiple_kernel_ridge_random_search</span></a><span class="p">(</span><span class="w">
+</span>    <span class="n">Ks</span><span class="o">=</span><span class="n">Ks_train</span><span class="p">,</span><span class="w">
+</span>    <span class="n">Y</span><span class="o">=</span><span class="n">Y_train</span><span class="p">,</span><span class="w">
+</span>    <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_iter</span></a><span class="o">=</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_iter</span></a><span class="p">,</span><span class="w">
+</span>    <span class="n">alphas</span><span class="o">=</span><span class="n">alphas</span><span class="p">,</span><span class="w">
+</span>    <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets_batch</span></a><span class="o">=</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets_batch</span></a><span class="p">,</span><span class="w">
+</span>    <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="str"><span class="n">return_weights</span></a><span class="o">=</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="str"><span class="n">return_weights</span></a><span class="p">,</span><span class="w">
+</span>    <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_alphas_batch</span></a><span class="o">=</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_alphas_batch</span></a><span class="p">,</span><span class="w">
+</span>    <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets_batch_refit</span></a><span class="o">=</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets_batch_refit</span></a><span class="p">,</span><span class="w">
+</span>    <span class="n">jitter_alphas</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span><span class="w">
+</span><span class="p">)</span><span class="w">
+</span></pre></div></div>
 <div class="sphx-glr-script-out highlight-none notranslate"><div class="highlight"><pre><span></span>[                              ] 0% | 0.00 sec | 100 random sampling with cv |
-[                              ] 1% | 1.40 sec | 100 random sampling with cv | 0.72 it/s, ETA: 00:02:18
-[                              ] 2% | 2.66 sec | 100 random sampling with cv | 0.75 it/s, ETA: 00:02:10
-[                              ] 3% | 3.40 sec | 100 random sampling with cv | 0.88 it/s, ETA: 00:01:49
-[.                             ] 4% | 4.32 sec | 100 random sampling with cv | 0.93 it/s, ETA: 00:01:43
-[.                             ] 5% | 5.30 sec | 100 random sampling with cv | 0.94 it/s, ETA: 00:01:40
-[.                             ] 6% | 6.37 sec | 100 random sampling with cv | 0.94 it/s, ETA: 00:01:39
-[..                            ] 7% | 7.43 sec | 100 random sampling with cv | 0.94 it/s, ETA: 00:01:38
-[..                            ] 8% | 8.54 sec | 100 random sampling with cv | 0.94 it/s, ETA: 00:01:38
-[..                            ] 9% | 9.53 sec | 100 random sampling with cv | 0.94 it/s, ETA: 00:01:36
-[...                           ] 10% | 10.62 sec | 100 random sampling with cv | 0.94 it/s, ETA: 00:01:35
-[...                           ] 11% | 12.01 sec | 100 random sampling with cv | 0.92 it/s, ETA: 00:01:37
-[...                           ] 12% | 13.43 sec | 100 random sampling with cv | 0.89 it/s, ETA: 00:01:38
-[...                           ] 13% | 14.21 sec | 100 random sampling with cv | 0.91 it/s, ETA: 00:01:35
-[....                          ] 14% | 15.22 sec | 100 random sampling with cv | 0.92 it/s, ETA: 00:01:33
-[....                          ] 15% | 16.08 sec | 100 random sampling with cv | 0.93 it/s, ETA: 00:01:31
-[....                          ] 16% | 17.17 sec | 100 random sampling with cv | 0.93 it/s, ETA: 00:01:30
-[.....                         ] 17% | 18.35 sec | 100 random sampling with cv | 0.93 it/s, ETA: 00:01:29
-[.....                         ] 18% | 19.27 sec | 100 random sampling with cv | 0.93 it/s, ETA: 00:01:27
-[.....                         ] 19% | 20.09 sec | 100 random sampling with cv | 0.95 it/s, ETA: 00:01:25
-[......                        ] 20% | 21.10 sec | 100 random sampling with cv | 0.95 it/s, ETA: 00:01:24
-[......                        ] 21% | 22.19 sec | 100 random sampling with cv | 0.95 it/s, ETA: 00:01:23
-[......                        ] 22% | 23.18 sec | 100 random sampling with cv | 0.95 it/s, ETA: 00:01:22
-[......                        ] 23% | 24.35 sec | 100 random sampling with cv | 0.94 it/s, ETA: 00:01:21
-[.......                       ] 24% | 25.28 sec | 100 random sampling with cv | 0.95 it/s, ETA: 00:01:20
-[.......                       ] 25% | 26.05 sec | 100 random sampling with cv | 0.96 it/s, ETA: 00:01:18
-[.......                       ] 26% | 27.02 sec | 100 random sampling with cv | 0.96 it/s, ETA: 00:01:16
-[........                      ] 27% | 27.82 sec | 100 random sampling with cv | 0.97 it/s, ETA: 00:01:15
-[........                      ] 28% | 28.85 sec | 100 random sampling with cv | 0.97 it/s, ETA: 00:01:14
-[........                      ] 29% | 29.86 sec | 100 random sampling with cv | 0.97 it/s, ETA: 00:01:13
-[.........                     ] 30% | 30.64 sec | 100 random sampling with cv | 0.98 it/s, ETA: 00:01:11
-[.........                     ] 31% | 31.34 sec | 100 random sampling with cv | 0.99 it/s, ETA: 00:01:09
-[.........                     ] 32% | 32.43 sec | 100 random sampling with cv | 0.99 it/s, ETA: 00:01:08
-[.........                     ] 33% | 33.40 sec | 100 random sampling with cv | 0.99 it/s, ETA: 00:01:07
-[..........                    ] 34% | 34.29 sec | 100 random sampling with cv | 0.99 it/s, ETA: 00:01:06
-[..........                    ] 35% | 35.12 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:01:05
-[..........                    ] 36% | 36.05 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:01:04
-[...........                   ] 37% | 36.96 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:01:02
-[...........                   ] 38% | 37.76 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:01:01
-[...........                   ] 39% | 38.78 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:01:00
-[............                  ] 40% | 39.71 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:59
-[............                  ] 41% | 40.73 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:58
-[............                  ] 42% | 41.64 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:57
-[............                  ] 43% | 42.79 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:00:56
-[.............                 ] 44% | 43.81 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:00:55
-[.............                 ] 45% | 44.88 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:00:54
-[.............                 ] 46% | 45.92 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:00:53
-[..............                ] 47% | 47.06 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:00:53
-[..............                ] 48% | 48.22 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:00:52
-[..............                ] 49% | 49.06 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:00:51
-[...............               ] 50% | 49.84 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:00:49
-[...............               ] 51% | 50.52 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:48
-[...............               ] 52% | 51.47 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:47
-[...............               ] 53% | 52.52 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:46
-[................              ] 54% | 53.58 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:45
-[................              ] 55% | 54.72 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:44
-[................              ] 56% | 55.71 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:43
-[.................             ] 57% | 56.66 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:42
-[.................             ] 58% | 57.79 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:00:41
-[.................             ] 59% | 58.93 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:00:40
-[..................            ] 60% | 59.77 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:00:39
-[..................            ] 61% | 60.62 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:38
-[..................            ] 62% | 61.82 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:00:37
-[..................            ] 63% | 62.39 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:36
-[...................           ] 64% | 63.39 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:35
-[...................           ] 65% | 64.39 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:34
-[...................           ] 66% | 65.31 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:33
-[....................          ] 67% | 66.18 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:32
-[....................          ] 68% | 66.94 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:31
-[....................          ] 69% | 67.70 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:30
-[.....................         ] 70% | 68.81 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:29
-[.....................         ] 71% | 69.81 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:28
-[.....................         ] 72% | 71.08 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:27
-[.....................         ] 73% | 71.94 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:00:26
-[......................        ] 74% | 72.78 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:25
-[......................        ] 75% | 73.71 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:24
-[......................        ] 76% | 74.76 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:23
-[.......................       ] 77% | 75.70 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:22
-[.......................       ] 78% | 76.79 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:21
-[.......................       ] 79% | 77.60 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:20
-[........................      ] 80% | 78.55 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:19
-[........................      ] 81% | 79.49 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:18
-[........................      ] 82% | 80.26 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:17
-[........................      ] 83% | 81.37 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:16
-[.........................     ] 84% | 82.20 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:00:15
-[.........................     ] 85% | 82.90 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:14
-[.........................     ] 86% | 83.75 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:13
-[..........................    ] 87% | 84.59 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:12
-[..........................    ] 88% | 85.62 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:11
-[..........................    ] 89% | 86.41 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:10
-[...........................   ] 90% | 87.73 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:09
-[...........................   ] 91% | 88.56 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:08
-[...........................   ] 92% | 89.45 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:07
-[...........................   ] 93% | 90.49 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:06
-[............................  ] 94% | 91.51 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:05
-[............................  ] 95% | 92.24 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:04
-[............................  ] 96% | 93.17 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:03
-[............................. ] 97% | 94.11 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:02
-[............................. ] 98% | 94.98 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:01
-[............................. ] 99% | 95.94 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:00
-[..............................] 100% | 96.75 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:00:00
+[                              ] 1% | 1.08 sec | 100 random sampling with cv | 0.93 it/s, ETA: 00:01:46
+[                              ] 2% | 1.97 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:01:36
+[                              ] 3% | 2.78 sec | 100 random sampling with cv | 1.08 it/s, ETA: 00:01:30
+[.                             ] 4% | 3.56 sec | 100 random sampling with cv | 1.12 it/s, ETA: 00:01:25
+[.                             ] 5% | 4.22 sec | 100 random sampling with cv | 1.19 it/s, ETA: 00:01:20
+[.                             ] 6% | 5.53 sec | 100 random sampling with cv | 1.09 it/s, ETA: 00:01:26
+[..                            ] 7% | 6.19 sec | 100 random sampling with cv | 1.13 it/s, ETA: 00:01:22
+[..                            ] 8% | 7.22 sec | 100 random sampling with cv | 1.11 it/s, ETA: 00:01:23
+[..                            ] 9% | 8.23 sec | 100 random sampling with cv | 1.09 it/s, ETA: 00:01:23
+[...                           ] 10% | 9.04 sec | 100 random sampling with cv | 1.11 it/s, ETA: 00:01:21
+[...                           ] 11% | 9.59 sec | 100 random sampling with cv | 1.15 it/s, ETA: 00:01:17
+[...                           ] 12% | 10.85 sec | 100 random sampling with cv | 1.11 it/s, ETA: 00:01:19
+[...                           ] 13% | 11.88 sec | 100 random sampling with cv | 1.09 it/s, ETA: 00:01:19
+[....                          ] 14% | 12.29 sec | 100 random sampling with cv | 1.14 it/s, ETA: 00:01:15
+[....                          ] 15% | 12.80 sec | 100 random sampling with cv | 1.17 it/s, ETA: 00:01:12
+[....                          ] 16% | 13.45 sec | 100 random sampling with cv | 1.19 it/s, ETA: 00:01:10
+[.....                         ] 17% | 14.52 sec | 100 random sampling with cv | 1.17 it/s, ETA: 00:01:10
+[.....                         ] 18% | 14.82 sec | 100 random sampling with cv | 1.21 it/s, ETA: 00:01:07
+[.....                         ] 19% | 15.78 sec | 100 random sampling with cv | 1.20 it/s, ETA: 00:01:07
+[......                        ] 20% | 16.56 sec | 100 random sampling with cv | 1.21 it/s, ETA: 00:01:06
+[......                        ] 21% | 17.61 sec | 100 random sampling with cv | 1.19 it/s, ETA: 00:01:06
+[......                        ] 22% | 18.09 sec | 100 random sampling with cv | 1.22 it/s, ETA: 00:01:04
+[......                        ] 23% | 19.11 sec | 100 random sampling with cv | 1.20 it/s, ETA: 00:01:03
+[.......                       ] 24% | 19.94 sec | 100 random sampling with cv | 1.20 it/s, ETA: 00:01:03
+[.......                       ] 25% | 21.01 sec | 100 random sampling with cv | 1.19 it/s, ETA: 00:01:03
+[.......                       ] 26% | 21.88 sec | 100 random sampling with cv | 1.19 it/s, ETA: 00:01:02
+[........                      ] 27% | 22.68 sec | 100 random sampling with cv | 1.19 it/s, ETA: 00:01:01
+[........                      ] 28% | 23.33 sec | 100 random sampling with cv | 1.20 it/s, ETA: 00:00:59
+[........                      ] 29% | 24.20 sec | 100 random sampling with cv | 1.20 it/s, ETA: 00:00:59
+[.........                     ] 30% | 24.75 sec | 100 random sampling with cv | 1.21 it/s, ETA: 00:00:57
+[.........                     ] 31% | 25.30 sec | 100 random sampling with cv | 1.23 it/s, ETA: 00:00:56
+[.........                     ] 32% | 26.13 sec | 100 random sampling with cv | 1.22 it/s, ETA: 00:00:55
+[.........                     ] 33% | 27.17 sec | 100 random sampling with cv | 1.21 it/s, ETA: 00:00:55
+[..........                    ] 34% | 27.91 sec | 100 random sampling with cv | 1.22 it/s, ETA: 00:00:54
+[..........                    ] 35% | 28.79 sec | 100 random sampling with cv | 1.22 it/s, ETA: 00:00:53
+[..........                    ] 36% | 29.20 sec | 100 random sampling with cv | 1.23 it/s, ETA: 00:00:51
+[...........                   ] 37% | 30.10 sec | 100 random sampling with cv | 1.23 it/s, ETA: 00:00:51
+[...........                   ] 38% | 31.29 sec | 100 random sampling with cv | 1.21 it/s, ETA: 00:00:51
+[...........                   ] 39% | 32.39 sec | 100 random sampling with cv | 1.20 it/s, ETA: 00:00:50
+[............                  ] 40% | 32.84 sec | 100 random sampling with cv | 1.22 it/s, ETA: 00:00:49
+[............                  ] 41% | 33.09 sec | 100 random sampling with cv | 1.24 it/s, ETA: 00:00:47
+[............                  ] 42% | 33.74 sec | 100 random sampling with cv | 1.24 it/s, ETA: 00:00:46
+[............                  ] 43% | 34.15 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:45
+[.............                 ] 44% | 35.07 sec | 100 random sampling with cv | 1.25 it/s, ETA: 00:00:44
+[.............                 ] 45% | 35.83 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:43
+[.............                 ] 46% | 36.56 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:42
+[..............                ] 47% | 36.78 sec | 100 random sampling with cv | 1.28 it/s, ETA: 00:00:41
+[..............                ] 48% | 37.74 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:40
+[..............                ] 49% | 38.50 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:40
+[...............               ] 50% | 39.33 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:39
+[...............               ] 51% | 40.29 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:38
+[...............               ] 52% | 41.04 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:37
+[...............               ] 53% | 41.79 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:37
+[................              ] 54% | 42.51 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:36
+[................              ] 55% | 43.59 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:35
+[................              ] 56% | 44.44 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:34
+[.................             ] 57% | 45.01 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:33
+[.................             ] 58% | 45.92 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:33
+[.................             ] 59% | 46.80 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:32
+[..................            ] 60% | 47.57 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:31
+[..................            ] 61% | 48.27 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:30
+[..................            ] 62% | 49.20 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:30
+[..................            ] 63% | 49.73 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:29
+[...................           ] 64% | 50.41 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:28
+[...................           ] 65% | 51.33 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:27
+[...................           ] 66% | 52.21 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:26
+[....................          ] 67% | 53.19 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:26
+[....................          ] 68% | 54.10 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:25
+[....................          ] 69% | 54.92 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:24
+[.....................         ] 70% | 55.69 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:23
+[.....................         ] 71% | 56.17 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:22
+[.....................         ] 72% | 57.13 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:22
+[.....................         ] 73% | 58.27 sec | 100 random sampling with cv | 1.25 it/s, ETA: 00:00:21
+[......................        ] 74% | 59.38 sec | 100 random sampling with cv | 1.25 it/s, ETA: 00:00:20
+[......................        ] 75% | 60.01 sec | 100 random sampling with cv | 1.25 it/s, ETA: 00:00:20
+[......................        ] 76% | 61.05 sec | 100 random sampling with cv | 1.24 it/s, ETA: 00:00:19
+[.......................       ] 77% | 61.77 sec | 100 random sampling with cv | 1.25 it/s, ETA: 00:00:18
+[.......................       ] 78% | 62.42 sec | 100 random sampling with cv | 1.25 it/s, ETA: 00:00:17
+[.......................       ] 79% | 62.84 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:16
+[........................      ] 80% | 63.50 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:15
+[........................      ] 81% | 64.25 sec | 100 random sampling with cv | 1.26 it/s, ETA: 00:00:15
+[........................      ] 82% | 64.74 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:14
+[........................      ] 83% | 65.20 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:13
+[.........................     ] 84% | 65.97 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:12
+[.........................     ] 85% | 66.64 sec | 100 random sampling with cv | 1.28 it/s, ETA: 00:00:11
+[.........................     ] 86% | 67.62 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:11
+[..........................    ] 87% | 68.36 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:10
+[..........................    ] 88% | 69.49 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:09
+[..........................    ] 89% | 69.86 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:08
+[...........................   ] 90% | 70.58 sec | 100 random sampling with cv | 1.28 it/s, ETA: 00:00:07
+[...........................   ] 91% | 70.96 sec | 100 random sampling with cv | 1.28 it/s, ETA: 00:00:07
+[...........................   ] 92% | 71.68 sec | 100 random sampling with cv | 1.28 it/s, ETA: 00:00:06
+[...........................   ] 93% | 72.25 sec | 100 random sampling with cv | 1.29 it/s, ETA: 00:00:05
+[............................  ] 94% | 73.17 sec | 100 random sampling with cv | 1.28 it/s, ETA: 00:00:04
+[............................  ] 95% | 74.26 sec | 100 random sampling with cv | 1.28 it/s, ETA: 00:00:03
+[............................  ] 96% | 75.12 sec | 100 random sampling with cv | 1.28 it/s, ETA: 00:00:03
+[............................. ] 97% | 75.99 sec | 100 random sampling with cv | 1.28 it/s, ETA: 00:00:02
+[............................. ] 98% | 76.81 sec | 100 random sampling with cv | 1.28 it/s, ETA: 00:00:01
+[............................. ] 99% | 77.72 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:00
+[..............................] 100% | 78.58 sec | 100 random sampling with cv | 1.27 it/s, ETA: 00:00:00
 </pre></div>
 </div>
 <p>As we used the <code class="docutils literal notranslate"><span class="pre">cupy</span></code> backend, the results are <code class="docutils literal notranslate"><span class="pre">cupy</span></code> arrays, which are
 on GPU. Here, we cast the results back to CPU, and to <code class="docutils literal notranslate"><span class="pre">numpy</span></code> arrays.</p>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="n">deltas</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">results</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
-<span class="n">dual_weights</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">results</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
-<span class="n">cv_scores</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">results</span><span class="p">[</span><span class="mi">2</span><span class="p">])</span>
-</pre></div>
-</div>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><span class="n">deltas</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="list"><span class="n">results</span></a><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="p">)</span><span class="w">
+</span><span class="n">dual_weights</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="list"><span class="n">results</span></a><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="p">)</span><span class="w">
+</span><span class="n">cv_scores</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="list"><span class="n">results</span></a><span class="p">[</span><span class="mi">2</span><span class="p">]</span><span class="p">)</span><span class="w">
+</span></pre></div></div>
 </section>
 <section id="plot-the-convergence-curve">
 <h2>Plot the convergence curve<a class="headerlink" href="#plot-the-convergence-curve" title="Link to this heading">¶</a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">cv_scores</span></code> gives the scores for each sampled kernel weights.
 The convergence curve is thus the current maximum for each target.</p>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="n">current_max</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="o">.</span><span class="n">accumulate</span><span class="p">(</span><span class="n">cv_scores</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
-<span class="n">mean_current_max</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">current_max</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
-<span class="n">x_array</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">mean_current_max</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">x_array</span><span class="p">,</span> <span class="n">mean_current_max</span><span class="p">,</span> <span class="s1">&#39;-o&#39;</span><span class="p">)</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="s2">&quot;on&quot;</span><span class="p">)</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">xlabel</span><span class="p">(</span><span class="s2">&quot;Number of kernel weights sampled&quot;</span><span class="p">)</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">ylabel</span><span class="p">(</span><span class="s2">&quot;L2 negative loss (higher is better)&quot;</span><span class="p">)</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">title</span><span class="p">(</span><span class="s2">&quot;Convergence curve, averaged over targets&quot;</span><span class="p">)</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">tight_layout</span><span class="p">()</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</pre></div>
-</div>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><span class="n">current_max</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">maximum</span><span class="o">.</span><span class="n">accumulate</span><span class="p">(</span><span class="n">cv_scores</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span><span class="w">
+</span><span class="n">mean_current_max</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">current_max</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span><span class="w">
+</span><span class="n">x_array</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">mean_current_max</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">x_array</span><span class="p">,</span> <span class="n">mean_current_max</span><span class="p">,</span> <span class="s1">'</span><span class="s1">-o</span><span class="s1">'</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">grid</span><span class="p">(</span><span class="s2">&quot;</span><span class="s2">on</span><span class="s2">&quot;</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">xlabel</span><span class="p">(</span><span class="s2">&quot;</span><span class="s2">Number of kernel weights sampled</span><span class="s2">&quot;</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">ylabel</span><span class="p">(</span><span class="s2">&quot;</span><span class="s2">L2 negative loss (higher is better)</span><span class="s2">&quot;</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">title</span><span class="p">(</span><span class="s2">&quot;</span><span class="s2">Convergence curve, averaged over targets</span><span class="s2">&quot;</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">tight_layout</span><span class="p">(</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">(</span><span class="p">)</span><span class="w">
+</span></pre></div></div>
 <img src="../../_images/sphx_glr_plot_mkr_0_random_search_001.png" srcset="../../_images/sphx_glr_plot_mkr_0_random_search_001.png" alt="Convergence curve, averaged over targets" class = "sphx-glr-single-img"/></section>
 <section id="plot-the-optimal-alphas-selected-by-the-solver">
 <h2>Plot the optimal alphas selected by the solver<a class="headerlink" href="#plot-the-optimal-alphas-selected-by-the-solver" title="Link to this heading">¶</a></h2>
 <p>This plot is helpful to refine the alpha grid if the range is too small or
 too large.</p>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="n">best_alphas</span> <span class="o">=</span> <span class="mf">1.</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">deltas</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
-<span class="n">plot_alphas_diagnostic</span><span class="p">(</span><span class="n">best_alphas</span><span class="p">,</span> <span class="n">alphas</span><span class="p">)</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">title</span><span class="p">(</span><span class="s2">&quot;Best alphas selected by cross-validation&quot;</span><span class="p">)</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</pre></div>
-</div>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><span class="n">best_alphas</span> <span class="o">=</span> <span class="mf">1.</span> <span class="o">/</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="n">deltas</span><span class="p">)</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span><span class="w">
+</span><a class="sphx-glr-backref-module-himalaya-viz sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.viz.plot_alphas_diagnostic.html#himalaya.viz.plot_alphas_diagnostic" title="himalaya.viz.plot_alphas_diagnostic"><span class="n">plot_alphas_diagnostic</span></a><span class="p">(</span><span class="n">best_alphas</span><span class="p">,</span> <span class="n">alphas</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">title</span><span class="p">(</span><span class="s2">&quot;</span><span class="s2">Best alphas selected by cross-validation</span><span class="s2">&quot;</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">(</span><span class="p">)</span><span class="w">
+</span></pre></div></div>
 <img src="../../_images/sphx_glr_plot_mkr_0_random_search_002.png" srcset="../../_images/sphx_glr_plot_mkr_0_random_search_002.png" alt="Best alphas selected by cross-validation" class = "sphx-glr-single-img"/></section>
 <section id="compute-the-predictions-on-the-test-set">
 <h2>Compute the predictions on the test set<a class="headerlink" href="#compute-the-predictions-on-the-test-set" title="Link to this heading">¶</a></h2>
 <p>(requires the dual weights)</p>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="n">split</span> <span class="o">=</span> <span class="kc">False</span>
-<span class="n">scores</span> <span class="o">=</span> <span class="n">predict_and_score_weighted_kernel_ridge</span><span class="p">(</span>
-    <span class="n">Ks_test</span><span class="p">,</span> <span class="n">dual_weights</span><span class="p">,</span> <span class="n">deltas</span><span class="p">,</span> <span class="n">Y_test</span><span class="p">,</span> <span class="n">split</span><span class="o">=</span><span class="n">split</span><span class="p">,</span>
-    <span class="n">n_targets_batch</span><span class="o">=</span><span class="n">n_targets_batch</span><span class="p">,</span> <span class="n">score_func</span><span class="o">=</span><span class="n">r2_score_split</span><span class="p">)</span>
-<span class="n">scores</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">scores</span><span class="p">)</span>
-
-<span class="n">plt</span><span class="o">.</span><span class="n">hist</span><span class="p">(</span><span class="n">scores</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">50</span><span class="p">))</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">xlabel</span><span class="p">(</span><span class="sa">r</span><span class="s2">&quot;$R^2$ generalization score&quot;</span><span class="p">)</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">title</span><span class="p">(</span><span class="s2">&quot;Histogram over targets&quot;</span><span class="p">)</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</pre></div>
-</div>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="bool"><span class="n">split</span></a> <span class="o">=</span> <span class="kc">False</span><span class="w">
+</span><span class="n">scores</span> <span class="o">=</span> <a class="sphx-glr-backref-module-himalaya-kernel_ridge sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.kernel_ridge.predict_and_score_weighted_kernel_ridge.html#himalaya.kernel_ridge.predict_and_score_weighted_kernel_ridge" title="himalaya.kernel_ridge.predict_and_score_weighted_kernel_ridge"><span class="n">predict_and_score_weighted_kernel_ridge</span></a><span class="p">(</span><span class="w">
+</span>    <span class="n">Ks_test</span><span class="p">,</span> <span class="n">dual_weights</span><span class="p">,</span> <span class="n">deltas</span><span class="p">,</span> <span class="n">Y_test</span><span class="p">,</span> <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="bool"><span class="n">split</span></a><span class="o">=</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="bool"><span class="n">split</span></a><span class="p">,</span><span class="w">
+</span>    <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets_batch</span></a><span class="o">=</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets_batch</span></a><span class="p">,</span> <span class="n">score_func</span><span class="o">=</span><a class="sphx-glr-backref-module-himalaya-scoring sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.scoring.r2_score_split.html#himalaya.scoring.r2_score_split" title="himalaya.scoring.r2_score_split"><span class="n">r2_score_split</span></a><span class="p">)</span><span class="w">
+</span><span class="n">scores</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">scores</span><span class="p">)</span><span class="w">
+</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">hist</span><span class="p">(</span><span class="n">scores</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">50</span><span class="p">)</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">xlabel</span><span class="p">(</span><span class="sa">r</span><span class="s2">&quot;</span><span class="s2">$R^2$ generalization score</span><span class="s2">&quot;</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">title</span><span class="p">(</span><span class="s2">&quot;</span><span class="s2">Histogram over targets</span><span class="s2">&quot;</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">(</span><span class="p">)</span><span class="w">
+</span></pre></div></div>
 <img src="../../_images/sphx_glr_plot_mkr_0_random_search_003.png" srcset="../../_images/sphx_glr_plot_mkr_0_random_search_003.png" alt="Histogram over targets" class = "sphx-glr-single-img"/></section>
 <section id="compute-the-split-predictions-on-the-test-set">
 <h2>Compute the split predictions on the test set<a class="headerlink" href="#compute-the-split-predictions-on-the-test-set" title="Link to this heading">¶</a></h2>
@@ -386,21 +375,20 @@ too large.</p>
 <p>Here we apply the dual weights on each kernel separately
 (<code class="docutils literal notranslate"><span class="pre">exp(deltas[i])</span> <span class="pre">*</span> <span class="pre">kernel[i]</span></code>), and we compute the R<sup>2</sup> scores
 (corrected for correlations) of each prediction.</p>
-<div class="highlight-Python notranslate"><div class="highlight"><pre><span></span><span class="n">split</span> <span class="o">=</span> <span class="kc">True</span>
-<span class="n">scores_split</span> <span class="o">=</span> <span class="n">predict_and_score_weighted_kernel_ridge</span><span class="p">(</span>
-    <span class="n">Ks_test</span><span class="p">,</span> <span class="n">dual_weights</span><span class="p">,</span> <span class="n">deltas</span><span class="p">,</span> <span class="n">Y_test</span><span class="p">,</span> <span class="n">split</span><span class="o">=</span><span class="n">split</span><span class="p">,</span>
-    <span class="n">n_targets_batch</span><span class="o">=</span><span class="n">n_targets_batch</span><span class="p">,</span> <span class="n">score_func</span><span class="o">=</span><span class="n">r2_score_split</span><span class="p">)</span>
-<span class="n">scores_split</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">scores_split</span><span class="p">)</span>
-
-<span class="k">for</span> <span class="n">kk</span><span class="p">,</span> <span class="n">score</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">scores_split</span><span class="p">):</span>
-    <span class="n">plt</span><span class="o">.</span><span class="n">hist</span><span class="p">(</span><span class="n">score</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">scores_split</span><span class="p">),</span> <span class="mi">50</span><span class="p">),</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.7</span><span class="p">,</span>
-             <span class="n">label</span><span class="o">=</span><span class="s2">&quot;kernel </span><span class="si">%d</span><span class="s2">&quot;</span> <span class="o">%</span> <span class="n">kk</span><span class="p">)</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">title</span><span class="p">(</span><span class="sa">r</span><span class="s2">&quot;Histogram of $R^2$ generalization score split between kernels&quot;</span><span class="p">)</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">legend</span><span class="p">()</span>
-<span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">()</span>
-</pre></div>
-</div>
-<img src="../../_images/sphx_glr_plot_mkr_0_random_search_004.png" srcset="../../_images/sphx_glr_plot_mkr_0_random_search_004.png" alt="Histogram of $R^2$ generalization score split between kernels" class = "sphx-glr-single-img"/><p class="sphx-glr-timing"><strong>Total running time of the script:</strong> (1 minutes 37.451 seconds)</p>
+<div class="highlight-Python notranslate"><div class="highlight"><pre><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="bool"><span class="n">split</span></a> <span class="o">=</span> <span class="kc">True</span><span class="w">
+</span><span class="n">scores_split</span> <span class="o">=</span> <a class="sphx-glr-backref-module-himalaya-kernel_ridge sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.kernel_ridge.predict_and_score_weighted_kernel_ridge.html#himalaya.kernel_ridge.predict_and_score_weighted_kernel_ridge" title="himalaya.kernel_ridge.predict_and_score_weighted_kernel_ridge"><span class="n">predict_and_score_weighted_kernel_ridge</span></a><span class="p">(</span><span class="w">
+</span>    <span class="n">Ks_test</span><span class="p">,</span> <span class="n">dual_weights</span><span class="p">,</span> <span class="n">deltas</span><span class="p">,</span> <span class="n">Y_test</span><span class="p">,</span> <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="bool"><span class="n">split</span></a><span class="o">=</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="bool"><span class="n">split</span></a><span class="p">,</span><span class="w">
+</span>    <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets_batch</span></a><span class="o">=</span><a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">n_targets_batch</span></a><span class="p">,</span> <span class="n">score_func</span><span class="o">=</span><a class="sphx-glr-backref-module-himalaya-scoring sphx-glr-backref-type-py-function reference internal" href="../../_generated/himalaya.scoring.r2_score_split.html#himalaya.scoring.r2_score_split" title="himalaya.scoring.r2_score_split"><span class="n">r2_score_split</span></a><span class="p">)</span><span class="w">
+</span><span class="n">scores_split</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">scores_split</span><span class="p">)</span><span class="w">
+</span><span class="w">
+</span><span class="k">for</span> <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">kk</span></a><span class="p">,</span> <span class="n">score</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">scores_split</span><span class="p">)</span><span class="p">:</span><span class="w">
+</span>    <span class="n">plt</span><span class="o">.</span><span class="n">hist</span><span class="p">(</span><span class="n">score</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">scores_split</span><span class="p">)</span><span class="p">,</span> <span class="mi">50</span><span class="p">)</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.7</span><span class="p">,</span><span class="w">
+</span>             <span class="n">label</span><span class="o">=</span><span class="s2">&quot;</span><span class="s2">kernel </span><span class="si">%d</span><span class="s2">&quot;</span> <span class="o">%</span> <a class="sphx-glr-backref-module-builtins sphx-glr-backref-type-py-class sphx-glr-backref-instance reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="int"><span class="n">kk</span></a><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">title</span><span class="p">(</span><span class="sa">r</span><span class="s2">&quot;</span><span class="s2">Histogram of $R^2$ generalization score split between kernels</span><span class="s2">&quot;</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">legend</span><span class="p">(</span><span class="p">)</span><span class="w">
+</span><span class="n">plt</span><span class="o">.</span><span class="n">show</span><span class="p">(</span><span class="p">)</span><span class="w">
+</span></pre></div></div>
+<img src="../../_images/sphx_glr_plot_mkr_0_random_search_004.png" srcset="../../_images/sphx_glr_plot_mkr_0_random_search_004.png" alt="Histogram of $R^2$ generalization score split between kernels" class = "sphx-glr-single-img"/><p class="sphx-glr-timing"><strong>Total running time of the script:</strong> (1 minutes 18.984 seconds)</p>
 <div class="sphx-glr-footer sphx-glr-footer-example docutils container" id="sphx-glr-download-auto-examples-multiple-kernel-ridge-plot-mkr-0-random-search-py">
 <div class="sphx-glr-download sphx-glr-download-jupyter docutils container">
 <p><a class="reference download internal" download="" href="../../_downloads/79ed0bb08ce2efd81f538a540c2ebce2/plot_mkr_0_random_search.ipynb"><code class="xref download docutils literal notranslate"><span class="pre">Download</span> <span class="pre">Jupyter</span> <span class="pre">notebook:</span> <span class="pre">plot_mkr_0_random_search.ipynb</span></code></a></p>
@@ -427,8 +415,8 @@ too large.</p>
       &#169;2023, Gallant lab.
       
       |
-      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 7.4.7</a>
-      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 0.7.16</a>
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.1</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
       
       |
       <a href="../../_sources/_auto_examples/multiple_kernel_ridge/plot_mkr_0_random_search.rst.txt"

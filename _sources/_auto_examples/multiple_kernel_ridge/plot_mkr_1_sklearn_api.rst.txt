@@ -359,13 +359,13 @@ Define and fit the pipeline
 
  .. code-block:: none
 
-    [                              ] 0% | 0.00 sec | 100 random sampling with cv |     [                              ] 1% | 1.63 sec | 100 random sampling with cv | 0.61 it/s, ETA: 00:02:41    [                              ] 2% | 2.97 sec | 100 random sampling with cv | 0.67 it/s, ETA: 00:02:25    [                              ] 3% | 4.30 sec | 100 random sampling with cv | 0.70 it/s, ETA: 00:02:19    [.                             ] 4% | 5.62 sec | 100 random sampling with cv | 0.71 it/s, ETA: 00:02:14    [.                             ] 5% | 6.90 sec | 100 random sampling with cv | 0.72 it/s, ETA: 00:02:11    [.                             ] 6% | 8.18 sec | 100 random sampling with cv | 0.73 it/s, ETA: 00:02:08    [..                            ] 7% | 9.36 sec | 100 random sampling with cv | 0.75 it/s, ETA: 00:02:04    [..                            ] 8% | 10.53 sec | 100 random sampling with cv | 0.76 it/s, ETA: 00:02:01    [..                            ] 9% | 11.85 sec | 100 random sampling with cv | 0.76 it/s, ETA: 00:01:59    [...                           ] 10% | 13.04 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:57    [...                           ] 11% | 14.25 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:55    [...                           ] 12% | 15.60 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:54    [...                           ] 13% | 16.73 sec | 100 random sampling with cv | 0.78 it/s, ETA: 00:01:51    [....                          ] 14% | 18.19 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:51    [....                          ] 15% | 19.60 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:51    [....                          ] 16% | 20.73 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:48    [.....                         ] 17% | 22.11 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:47    [.....                         ] 18% | 23.49 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:47    [.....                         ] 19% | 24.63 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:45    [......                        ] 20% | 25.93 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:43    [......                        ] 21% | 27.08 sec | 100 random sampling with cv | 0.78 it/s, ETA: 00:01:41    [......                        ] 22% | 28.43 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:40    [......                        ] 23% | 29.77 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:39    [.......                       ] 24% | 31.03 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:38    [.......                       ] 25% | 32.10 sec | 100 random sampling with cv | 0.78 it/s, ETA: 00:01:36    [.......                       ] 26% | 33.52 sec | 100 random sampling with cv | 0.78 it/s, ETA: 00:01:35    [........                      ] 27% | 34.95 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:34    [........                      ] 28% | 36.14 sec | 100 random sampling with cv | 0.77 it/s, ETA: 00:01:32    [........                      ] 29% | 37.17 sec | 100 random sampling with cv | 0.78 it/s, ETA: 00:01:30    [.........                     ] 30% | 38.17 sec | 100 random sampling with cv | 0.79 it/s, ETA: 00:01:29    [.........                     ] 31% | 39.54 sec | 100 random sampling with cv | 0.78 it/s, ETA: 00:01:28    [.........                     ] 32% | 40.68 sec | 100 random sampling with cv | 0.79 it/s, ETA: 00:01:26    [.........                     ] 33% | 42.02 sec | 100 random sampling with cv | 0.79 it/s, ETA: 00:01:25    [..........                    ] 34% | 43.20 sec | 100 random sampling with cv | 0.79 it/s, ETA: 00:01:23    [..........                    ] 35% | 44.30 sec | 100 random sampling with cv | 0.79 it/s, ETA: 00:01:22    [..........                    ] 36% | 45.44 sec | 100 random sampling with cv | 0.79 it/s, ETA: 00:01:20    [...........                   ] 37% | 46.74 sec | 100 random sampling with cv | 0.79 it/s, ETA: 00:01:19    [...........                   ] 38% | 47.75 sec | 100 random sampling with cv | 0.80 it/s, ETA: 00:01:17    [...........                   ] 39% | 48.91 sec | 100 random sampling with cv | 0.80 it/s, ETA: 00:01:16    [............                  ] 40% | 50.08 sec | 100 random sampling with cv | 0.80 it/s, ETA: 00:01:15    [............                  ] 41% | 51.48 sec | 100 random sampling with cv | 0.80 it/s, ETA: 00:01:14    [............                  ] 42% | 52.63 sec | 100 random sampling with cv | 0.80 it/s, ETA: 00:01:12    [............                  ] 43% | 53.64 sec | 100 random sampling with cv | 0.80 it/s, ETA: 00:01:11    [.............                 ] 44% | 54.71 sec | 100 random sampling with cv | 0.80 it/s, ETA: 00:01:09    [.............                 ] 45% | 55.69 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:01:08    [.............                 ] 46% | 56.80 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:01:06    [..............                ] 47% | 58.11 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:01:05    [..............                ] 48% | 59.33 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:01:04    [..............                ] 49% | 60.67 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:01:03    [...............               ] 50% | 61.57 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:01:01    [...............               ] 51% | 63.00 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:01:00    [...............               ] 52% | 64.49 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:59    [...............               ] 53% | 65.62 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:58    [................              ] 54% | 67.01 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:57    [................              ] 55% | 68.16 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:55    [................              ] 56% | 69.42 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:54    [.................             ] 57% | 70.50 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:53    [.................             ] 58% | 71.69 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:51    [.................             ] 59% | 72.75 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:50    [..................            ] 60% | 73.74 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:49    [..................            ] 61% | 75.00 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:47    [..................            ] 62% | 76.14 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:46    [..................            ] 63% | 77.39 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:45    [...................           ] 64% | 78.53 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:44    [...................           ] 65% | 79.66 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:42    [...................           ] 66% | 80.85 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:41    [....................          ] 67% | 82.26 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:40    [....................          ] 68% | 83.44 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:39    [....................          ] 69% | 84.57 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:37    [.....................         ] 70% | 85.91 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:36    [.....................         ] 71% | 87.16 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:35    [.....................         ] 72% | 88.46 sec | 100 random sampling with cv | 0.81 it/s, ETA: 00:00:34    [.....................         ] 73% | 89.47 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:33    [......................        ] 74% | 90.49 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:31    [......................        ] 75% | 91.77 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:30    [......................        ] 76% | 93.17 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:29    [.......................       ] 77% | 94.20 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:28    [.......................       ] 78% | 95.16 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:26    [.......................       ] 79% | 96.35 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:25    [........................      ] 80% | 97.63 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:24    [........................      ] 81% | 98.71 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:23    [........................      ] 82% | 99.88 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:21    [........................      ] 83% | 100.91 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:20    [.........................     ] 84% | 102.12 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:19    [.........................     ] 85% | 103.31 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:18    [.........................     ] 86% | 104.45 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:17    [..........................    ] 87% | 105.72 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:15    [..........................    ] 88% | 107.13 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:14    [..........................    ] 89% | 108.24 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:13    [...........................   ] 90% | 109.44 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:12    [...........................   ] 91% | 110.56 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:10    [...........................   ] 92% | 111.74 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:09    [...........................   ] 93% | 113.04 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:08    [............................  ] 94% | 114.39 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:07    [............................  ] 95% | 115.62 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:06    [............................  ] 96% | 116.89 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:04    [............................. ] 97% | 118.10 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:03    [............................. ] 98% | 119.49 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:02    [............................. ] 99% | 121.07 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:01    [..............................] 100% | 122.16 sec | 100 random sampling with cv | 0.82 it/s, ETA: 00:00:00
+    [                              ] 0% | 0.00 sec | 100 random sampling with cv |     [                              ] 1% | 1.04 sec | 100 random sampling with cv | 0.96 it/s, ETA: 00:01:42    [                              ] 2% | 1.81 sec | 100 random sampling with cv | 1.11 it/s, ETA: 00:01:28    [                              ] 3% | 2.78 sec | 100 random sampling with cv | 1.08 it/s, ETA: 00:01:29    [.                             ] 4% | 3.77 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:01:30    [.                             ] 5% | 5.00 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:01:34    [.                             ] 6% | 6.06 sec | 100 random sampling with cv | 0.99 it/s, ETA: 00:01:35    [..                            ] 7% | 7.05 sec | 100 random sampling with cv | 0.99 it/s, ETA: 00:01:33    [..                            ] 8% | 7.87 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:01:30    [..                            ] 9% | 8.71 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:01:28    [...                           ] 10% | 9.74 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:01:27    [...                           ] 11% | 11.04 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:01:29    [...                           ] 12% | 12.05 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:01:28    [...                           ] 13% | 12.78 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:01:25    [....                          ] 14% | 14.11 sec | 100 random sampling with cv | 0.99 it/s, ETA: 00:01:26    [....                          ] 15% | 15.02 sec | 100 random sampling with cv | 1.00 it/s, ETA: 00:01:25    [....                          ] 16% | 16.13 sec | 100 random sampling with cv | 0.99 it/s, ETA: 00:01:24    [.....                         ] 17% | 16.89 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:01:22    [.....                         ] 18% | 17.66 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:01:20    [.....                         ] 19% | 18.58 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:01:19    [......                        ] 20% | 19.79 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:01:19    [......                        ] 21% | 20.47 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:01:16    [......                        ] 22% | 21.29 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:01:15    [......                        ] 23% | 22.33 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:01:14    [.......                       ] 24% | 23.09 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:01:13    [.......                       ] 25% | 24.09 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:01:12    [.......                       ] 26% | 24.92 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:01:10    [........                      ] 27% | 25.63 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:01:09    [........                      ] 28% | 26.81 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:01:08    [........                      ] 29% | 28.02 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:01:08    [.........                     ] 30% | 28.86 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:01:07    [.........                     ] 31% | 29.96 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:01:06    [.........                     ] 32% | 31.13 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:01:06    [.........                     ] 33% | 32.50 sec | 100 random sampling with cv | 1.02 it/s, ETA: 00:01:05    [..........                    ] 34% | 33.67 sec | 100 random sampling with cv | 1.01 it/s, ETA: 00:01:05    [..........                    ] 35% | 33.99 sec | 100 random sampling with cv | 1.03 it/s, ETA: 00:01:03    [..........                    ] 36% | 34.64 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:01:01    [...........                   ] 37% | 35.45 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:01:00    [...........                   ] 38% | 36.18 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:59    [...........                   ] 39% | 36.94 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:57    [............                  ] 40% | 37.94 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:56    [............                  ] 41% | 39.11 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:56    [............                  ] 42% | 40.16 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:55    [............                  ] 43% | 40.99 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:54    [.............                 ] 44% | 41.89 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:53    [.............                 ] 45% | 43.05 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:52    [.............                 ] 46% | 43.68 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:51    [..............                ] 47% | 44.67 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:50    [..............                ] 48% | 45.48 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:49    [..............                ] 49% | 46.24 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:48    [...............               ] 50% | 47.25 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:47    [...............               ] 51% | 48.51 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:46    [...............               ] 52% | 49.40 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:45    [...............               ] 53% | 50.51 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:44    [................              ] 54% | 51.75 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:00:44    [................              ] 55% | 52.92 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:00:43    [................              ] 56% | 53.75 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:00:42    [.................             ] 57% | 54.71 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:00:41    [.................             ] 58% | 55.81 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:00:40    [.................             ] 59% | 56.86 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:00:39    [..................            ] 60% | 57.43 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:00:38    [..................            ] 61% | 58.52 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:00:37    [..................            ] 62% | 59.49 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:00:36    [..................            ] 63% | 60.47 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:00:35    [...................           ] 64% | 61.31 sec | 100 random sampling with cv | 1.04 it/s, ETA: 00:00:34    [...................           ] 65% | 61.95 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:33    [...................           ] 66% | 62.71 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:32    [....................          ] 67% | 63.41 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:31    [....................          ] 68% | 64.42 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:30    [....................          ] 69% | 65.12 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:29    [.....................         ] 70% | 66.00 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:28    [.....................         ] 71% | 67.15 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:27    [.....................         ] 72% | 68.36 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:26    [.....................         ] 73% | 69.31 sec | 100 random sampling with cv | 1.05 it/s, ETA: 00:00:25    [......................        ] 74% | 69.87 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:24    [......................        ] 75% | 70.50 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:23    [......................        ] 76% | 71.51 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:22    [.......................       ] 77% | 72.40 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:21    [.......................       ] 78% | 73.64 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:20    [.......................       ] 79% | 74.48 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:19    [........................      ] 80% | 75.58 sec | 100 random sampling with cv | 1.06 it/s, ETA: 00:00:18    [........................      ] 81% | 76.02 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:17    [........................      ] 82% | 76.72 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:16    [........................      ] 83% | 77.64 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:15    [.........................     ] 84% | 78.26 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:14    [.........................     ] 85% | 78.98 sec | 100 random sampling with cv | 1.08 it/s, ETA: 00:00:13    [.........................     ] 86% | 79.74 sec | 100 random sampling with cv | 1.08 it/s, ETA: 00:00:12    [..........................    ] 87% | 80.95 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:12    [..........................    ] 88% | 81.90 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:11    [..........................    ] 89% | 82.64 sec | 100 random sampling with cv | 1.08 it/s, ETA: 00:00:10    [...........................   ] 90% | 83.83 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:09    [...........................   ] 91% | 84.98 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:08    [...........................   ] 92% | 86.00 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:07    [...........................   ] 93% | 86.74 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:06    [............................  ] 94% | 87.49 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:05    [............................  ] 95% | 88.34 sec | 100 random sampling with cv | 1.08 it/s, ETA: 00:00:04    [............................  ] 96% | 89.47 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:03    [............................. ] 97% | 90.34 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:02    [............................. ] 98% | 91.39 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:01    [............................. ] 99% | 92.81 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:00    [..............................] 100% | 93.47 sec | 100 random sampling with cv | 1.07 it/s, ETA: 00:00:00
 
 
 .. raw:: html
 
     <div class="output_subarea output_html rendered_html output_result">
-    <style>#sk-container-id-4 {
+    <style>.sk-global {
       /* Definition of color scheme common for light and dark mode */
       --sklearn-color-text: #000;
       --sklearn-color-text-muted: #666;
@@ -380,43 +380,51 @@ Define and fit the pipeline
       --sklearn-color-fitted-level-1: #d4ebff;
       --sklearn-color-fitted-level-2: #b3dbfd;
       --sklearn-color-fitted-level-3: cornflowerblue;
-
-      /* Specific color for light theme */
-      --sklearn-color-text-on-default-background: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, black)));
-      --sklearn-color-background: var(--sg-background-color, var(--theme-background, var(--jp-layout-color0, white)));
-      --sklearn-color-border-box: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, black)));
-      --sklearn-color-icon: #696969;
-
-      @media (prefers-color-scheme: dark) {
-        /* Redefinition of color scheme for dark theme */
-        --sklearn-color-text-on-default-background: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, white)));
-        --sklearn-color-background: var(--sg-background-color, var(--theme-background, var(--jp-layout-color0, #111)));
-        --sklearn-color-border-box: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, white)));
-        --sklearn-color-icon: #878787;
-      }
+      /* Chosen to keep at least 3:1 contrast (WCAG 1.4.11) against every
+      background (in both light and dark themes). */
+      --sklearn-color-focus: #8f3ce0;
     }
 
-    #sk-container-id-4 {
+    .sk-global.light {
+      /* Specific color for light theme */
+      --sklearn-color-text-on-default-background: black;
+      --sklearn-color-background: white;
+      --sklearn-color-border-box: black;
+      --sklearn-color-icon: #696969;
+    }
+
+    .sk-global.dark {
+      --sklearn-color-text-on-default-background: white;
+      --sklearn-color-background: #111;
+      --sklearn-color-border-box: white;
+      --sklearn-color-icon: #878787;
+    }
+
+    .sk-global {
       color: var(--sklearn-color-text);
     }
 
-    #sk-container-id-4 pre {
+    .sk-global pre {
       padding: 0;
     }
 
-    #sk-container-id-4 input.sk-hidden--visually {
-      border: 0;
-      clip: rect(1px 1px 1px 1px);
-      clip: rect(1px, 1px, 1px, 1px);
-      height: 1px;
-      margin: -1px;
-      overflow: hidden;
-      padding: 0;
-      position: absolute;
-      width: 1px;
+    /* The first selector is the scrollable container itself which is focusable. */
+    .sk-global:focus-visible,
+    .sk-global :focus-visible {
+      outline: 2px solid var(--sklearn-color-focus);
+      outline-offset: -2px;
+      border-radius: 0.25em;
     }
 
-    #sk-container-id-4 div.sk-dashed-wrapped {
+    /* Focus ring sits outside copy-paste icon.
+       The outline is repeated because notebooks sets it. We need
+       a more specific selector than the generic rule above. */
+    .sk-global .copy-paste-icon:focus-visible {
+        outline: 2px solid var(--sklearn-color-focus);
+        outline-offset: 2px;
+    }
+
+    .sk-global div.sk-dashed-wrapped {
       border: 1px dashed var(--sklearn-color-line);
       margin: 0 0.4em 0.5em 0.4em;
       box-sizing: border-box;
@@ -424,7 +432,7 @@ Define and fit the pipeline
       background-color: var(--sklearn-color-background);
     }
 
-    #sk-container-id-4 div.sk-container {
+    .sk-global div.sk-container {
       /* jupyter's `normalize.less` sets `[hidden] { display: none; }`
          but bootstrap.min.css set `[hidden] { display: none !important; }`
          so we also need the `!important` here to be able to override the
@@ -434,7 +442,7 @@ Define and fit the pipeline
       position: relative;
     }
 
-    #sk-container-id-4 div.sk-text-repr-fallback {
+    .sk-global div.sk-text-repr-fallback {
       display: none;
     }
 
@@ -450,14 +458,14 @@ Define and fit the pipeline
 
     /* Parallel-specific style estimator block */
 
-    #sk-container-id-4 div.sk-parallel-item::after {
+    .sk-global div.sk-parallel-item::after {
       content: "";
       width: 100%;
       border-bottom: 2px solid var(--sklearn-color-text-on-default-background);
       flex-grow: 1;
     }
 
-    #sk-container-id-4 div.sk-parallel {
+    .sk-global div.sk-parallel {
       display: flex;
       align-items: stretch;
       justify-content: center;
@@ -465,28 +473,28 @@ Define and fit the pipeline
       position: relative;
     }
 
-    #sk-container-id-4 div.sk-parallel-item {
+    .sk-global div.sk-parallel-item {
       display: flex;
       flex-direction: column;
     }
 
-    #sk-container-id-4 div.sk-parallel-item:first-child::after {
+    .sk-global div.sk-parallel-item:first-child::after {
       align-self: flex-end;
       width: 50%;
     }
 
-    #sk-container-id-4 div.sk-parallel-item:last-child::after {
+    .sk-global div.sk-parallel-item:last-child::after {
       align-self: flex-start;
       width: 50%;
     }
 
-    #sk-container-id-4 div.sk-parallel-item:only-child::after {
+    .sk-global div.sk-parallel-item:only-child::after {
       width: 0;
     }
 
     /* Serial-specific style estimator block */
 
-    #sk-container-id-4 div.sk-serial {
+    .sk-global div.sk-serial {
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -504,61 +512,66 @@ Define and fit the pipeline
 
     /* Pipeline and ColumnTransformer style (default) */
 
-    #sk-container-id-4 div.sk-toggleable {
+    .sk-global div.sk-toggleable {
       /* Default theme specific background. It is overwritten whether we have a
       specific estimator or a Pipeline/ColumnTransformer */
       background-color: var(--sklearn-color-background);
     }
 
     /* Toggleable label */
-    #sk-container-id-4 label.sk-toggleable__label {
+    .sk-global summary.sk-toggleable__label {
       cursor: pointer;
-      display: flex;
+      text-align: center;
       width: 100%;
       margin-bottom: 0;
       padding: 0.5em;
       box-sizing: border-box;
-      text-align: center;
-      align-items: start;
-      justify-content: space-between;
-      gap: 0.5em;
     }
 
-    #sk-container-id-4 label.sk-toggleable__label .caption {
+    .sk-global summary::marker {
+      color: var(--sklearn-color-icon)
+    }
+
+    .sk-global summary.sk-toggleable__label--no-marker {
+      list-style: none;
+    }
+
+    /* Lay out the label content (name + doc link) in a row next to the marker. */
+    .sk-global summary.sk-toggleable__label .sk-toggleable__label-content {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5em;
+      margin-left: 0.5em;
+    }
+
+    /* Stack the estimator name/caption with flex, since they are spans.
+      <summary> only accepts phrasing content */
+    .sk-global summary.sk-toggleable__label .sk-toggleable__label-name {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sk-global summary.sk-toggleable__label .caption {
       font-size: 0.6rem;
       font-weight: lighter;
       color: var(--sklearn-color-text-muted);
     }
 
-    #sk-container-id-4 label.sk-toggleable__label-arrow:before {
-      /* Arrow on the left of the label */
-      content: "▸";
-      float: left;
-      margin-right: 0.25em;
-      color: var(--sklearn-color-icon);
-    }
-
-    #sk-container-id-4 label.sk-toggleable__label-arrow:hover:before {
-      color: var(--sklearn-color-text);
-    }
-
     /* Toggleable content - dropdown */
 
-    #sk-container-id-4 div.sk-toggleable__content {
-      max-height: 0;
-      max-width: 0;
-      overflow: hidden;
+    .sk-global div.sk-toggleable__content {
+      display: none;
       text-align: left;
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-0);
     }
 
-    #sk-container-id-4 div.sk-toggleable__content.fitted {
+    .sk-global div.sk-toggleable__content.fitted {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-0);
     }
 
-    #sk-container-id-4 div.sk-toggleable__content pre {
+    .sk-global div.sk-toggleable__content pre {
       margin: 0.2em;
       border-radius: 0.25em;
       color: var(--sklearn-color-text);
@@ -566,79 +579,70 @@ Define and fit the pipeline
       background-color: var(--sklearn-color-unfitted-level-0);
     }
 
-    #sk-container-id-4 div.sk-toggleable__content.fitted pre {
+    .sk-global div.sk-toggleable__content.fitted pre {
       /* unfitted */
       background-color: var(--sklearn-color-fitted-level-0);
     }
 
-    #sk-container-id-4 input.sk-toggleable__control:checked~div.sk-toggleable__content {
+    .sk-global details[open] > div.sk-toggleable__content {
       /* Expand drop-down */
-      max-height: 200px;
-      max-width: 100%;
-      overflow: auto;
-    }
-
-    #sk-container-id-4 input.sk-toggleable__control:checked~label.sk-toggleable__label-arrow:before {
-      content: "▾";
+      display: block;
+      width: 100%;
+      overflow: visible;
     }
 
     /* Pipeline/ColumnTransformer-specific style */
 
-    #sk-container-id-4 div.sk-label input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-label details[open] > summary.sk-toggleable__label {
       color: var(--sklearn-color-text);
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
-    #sk-container-id-4 div.sk-label.fitted input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-label.fitted details[open] > summary.sk-toggleable__label {
       background-color: var(--sklearn-color-fitted-level-2);
     }
 
     /* Estimator-specific style */
 
     /* Colorize estimator box */
-    #sk-container-id-4 div.sk-estimator input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-estimator details[open] > summary.sk-toggleable__label {
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
-    #sk-container-id-4 div.sk-estimator.fitted input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-estimator.fitted details[open] > summary.sk-toggleable__label {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-2);
     }
 
-    #sk-container-id-4 div.sk-label label.sk-toggleable__label,
-    #sk-container-id-4 div.sk-label label {
+    /* Estimator label */
+    .sk-global div.sk-label summary.sk-toggleable__label,
+    .sk-global div.sk-label label {
       /* The background is the default theme color */
       color: var(--sklearn-color-text-on-default-background);
+      font-family: monospace;
+      font-weight: bold;
+      line-height: 1.2em;
     }
 
     /* On hover, darken the color of the background */
-    #sk-container-id-4 div.sk-label:hover label.sk-toggleable__label {
+    .sk-global div.sk-label:hover summary.sk-toggleable__label {
       color: var(--sklearn-color-text);
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
     /* Label box, darken color on hover, fitted */
-    #sk-container-id-4 div.sk-label.fitted:hover label.sk-toggleable__label.fitted {
+    .sk-global div.sk-label.fitted:hover summary.sk-toggleable__label.fitted {
       color: var(--sklearn-color-text);
       background-color: var(--sklearn-color-fitted-level-2);
     }
 
-    /* Estimator label */
-
-    #sk-container-id-4 div.sk-label label {
-      font-family: monospace;
-      font-weight: bold;
-      display: inline-block;
-      line-height: 1.2em;
-    }
-
-    #sk-container-id-4 div.sk-label-container {
+    .sk-global div.sk-label-container {
       text-align: center;
     }
 
     /* Estimator-specific */
-    #sk-container-id-4 div.sk-estimator {
+    .sk-global div.sk-estimator {
       font-family: monospace;
       border: 1px dotted var(--sklearn-color-border-box);
       border-radius: 0.25em;
@@ -648,18 +652,18 @@ Define and fit the pipeline
       background-color: var(--sklearn-color-unfitted-level-0);
     }
 
-    #sk-container-id-4 div.sk-estimator.fitted {
+    .sk-global div.sk-estimator.fitted {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-0);
     }
 
     /* on hover */
-    #sk-container-id-4 div.sk-estimator:hover {
+    .sk-global div.sk-estimator:hover {
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
-    #sk-container-id-4 div.sk-estimator.fitted:hover {
+    .sk-global div.sk-estimator.fitted:hover {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-2);
     }
@@ -675,7 +679,7 @@ Define and fit the pipeline
       font-size: smaller;
       line-height: 1em;
       font-family: monospace;
-      background-color: var(--sklearn-color-background);
+      background-color: var(--sklearn-color-unfitted-level-0);
       border-radius: 1em;
       height: 1em;
       width: 1em;
@@ -683,36 +687,39 @@ Define and fit the pipeline
       margin-left: 0.5em;
       text-align: center;
       /* unfitted */
-      border: var(--sklearn-color-unfitted-level-1) 1pt solid;
-      color: var(--sklearn-color-unfitted-level-1);
+      border: var(--sklearn-color-unfitted-level-3) 1pt solid;
+      color: var(--sklearn-color-text);
     }
 
     .sk-estimator-doc-link.fitted,
     a:link.sk-estimator-doc-link.fitted,
     a:visited.sk-estimator-doc-link.fitted {
       /* fitted */
-      border: var(--sklearn-color-fitted-level-1) 1pt solid;
-      color: var(--sklearn-color-fitted-level-1);
+      background-color: var(--sklearn-color-fitted-level-0);
+      border: var(--sklearn-color-fitted-level-3) 1pt solid;
+      color: var(--sklearn-color-text);
     }
 
-    /* On hover */
+    /* On hover.
+       The descendant selectors are needed to outrank `a:link.sk-estimator-doc-link`
+       above, which is more specific than a bare `.sk-estimator-doc-link:hover`. */
     div.sk-estimator:hover .sk-estimator-doc-link:hover,
     .sk-estimator-doc-link:hover,
-    div.sk-label-container:hover .sk-estimator-doc-link:hover,
-    .sk-estimator-doc-link:hover {
+    div.sk-label-container:hover .sk-estimator-doc-link:hover {
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-3);
-      color: var(--sklearn-color-background);
+      border: var(--sklearn-color-fitted-level-0) 1pt solid;
+      color: var(--sklearn-color-unfitted-level-0);
       text-decoration: none;
     }
 
     div.sk-estimator.fitted:hover .sk-estimator-doc-link.fitted:hover,
     .sk-estimator-doc-link.fitted:hover,
-    div.sk-label-container:hover .sk-estimator-doc-link.fitted:hover,
-    .sk-estimator-doc-link.fitted:hover {
+    div.sk-label-container:hover .sk-estimator-doc-link.fitted:hover {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-3);
-      color: var(--sklearn-color-background);
+      border: var(--sklearn-color-fitted-level-0) 1pt solid;
+      color: var(--sklearn-color-fitted-level-0);
       text-decoration: none;
     }
 
@@ -741,46 +748,294 @@ Define and fit the pipeline
       border: var(--sklearn-color-fitted-level-3);
     }
 
-    .sk-estimator-doc-link:hover span {
+    .sk-estimator-doc-link:hover span,
+    .sk-estimator-doc-link:focus-visible span {
       display: block;
     }
 
-    /* "?"-specific style due to the `<a>` HTML tag */
+    /* Focus ring round and outside of the small circular icon */
+    .sk-global .sk-estimator-doc-link:focus-visible {
+      border-radius: 1em;
+      outline-offset: 1px;
+    }
 
-    #sk-container-id-4 a.estimator_doc_link {
-      float: right;
-      font-size: 1rem;
-      line-height: 1em;
+    .sk-top-container.sk-global {
+      /* pydata-sphinx-theme hides overflow, so scrolling is disabled.
+       We need to set it to !important and add tabindex="0" in the HTML
+       to allow keyboard-only users to navigate the display. */
+      overflow-x: scroll !important;
+      max-width: 100%;
+    }
+
+    .estimator-table {
+        font-family: monospace;
+    }
+
+    .estimator-table summary {
+        padding: .5rem;
+        cursor: pointer;
+    }
+
+    .estimator-table summary::marker {
+        font-size: 0.7rem;
+    }
+
+    .estimator-table details[open] {
+        padding-left: 0.1rem;
+        padding-right: 0.1rem;
+        padding-bottom: 0.3rem;
+    }
+
+    .estimator-table .parameters-table {
+        margin-left: auto !important;
+        margin-right: auto !important;
+        margin-top: 0;
+    }
+
+    .estimator-table .parameters-table tr:nth-child(odd) {
+        background-color: #fff;
+    }
+
+    .estimator-table .parameters-table tr:nth-child(even) {
+        background-color: #f6f6f6;
+    }
+
+    .estimator-table .parameters-table tr:hover td {
+        background-color: #e0e0e0;
+    }
+
+    .estimator-table table :is(td, th) {
+        border: 1px solid rgba(106, 105, 104, 0.232);
+    }
+
+    /*
+        `table td`is set in notebook with right text-align.
+        We need to overwrite it.
+        Padding added here so params without a doc link look like params
+        with a link.
+    */
+    .estimator-table table td.param {
+        text-align: left;
+        position: relative;
+        padding: .5em;
+    }
+
+    /*
+        When the cell holds a link, the link brings its own padding
+    */
+    .estimator-table table td.param:has(a.param-doc-link) {
+        padding: 0;
+    }
+
+    .user-set td {
+        color:rgb(255, 94, 0);
+        text-align: left !important;
+    }
+
+    .user-set td.value {
+        color:rgb(255, 94, 0);
+        background-color: transparent;
+    }
+
+    .default td, .estimator-table th {
+        color: black;
+        text-align: left !important;
+    }
+
+    td.fitted-att-type {
+        white-space: preserve nowrap;
+    }
+
+    /*
+        Styles for parameter documentation links
+        We need styling for visited so jupyter doesn't overwrite it
+    */
+    a.param-doc-link,
+    a.param-doc-link:link,
+    a.param-doc-link:visited {
+        text-decoration: underline dashed;
+        text-underline-offset: .3em;
+        color: inherit;
+        display: block;
+        padding: .5em;
+    }
+
+    /* "hack" to make the entire area of the cell containing the link clickable */
+    a.param-doc-link::before {
+        position: absolute;
+        content: "";
+        inset: 0;
+    }
+
+    .param-doc-description {
+        display: none;
+        position: absolute;
+        z-index: 9999;
+        left: 0;
+        padding: .5ex;
+        margin-left: 1.5em;
+        color: var(--sklearn-color-text);
+        box-shadow: .3em .3em .4em #999;
+        width: max-content;
+        text-align: left;
+        max-height: 10em;
+        overflow-y: auto;
+
+        /* unfitted */
+        background: var(--sklearn-color-unfitted-level-0);
+        border: thin solid var(--sklearn-color-unfitted-level-3);
+    }
+
+    @supports(position-area: center right) {
+        .param-doc-description {
+        position-area: center right;
+        position: fixed;
+        margin-left: 0;
+        }
+    }
+
+    /* Fitted state for parameter tooltips */
+    .fitted .param-doc-description {
+        /* fitted */
+        background: var(--sklearn-color-fitted-level-0);
+        border: thin solid var(--sklearn-color-fitted-level-3);
+    }
+
+    /* The tooltip is shown on hover and when the link takes keyboard focus. */
+    .param-doc-link:hover .param-doc-description,
+    .param-doc-link:focus .param-doc-description {
+        display: block;
+    }
+
+    .copy-paste-icon {
+        background-image: url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0NDggNTEyIj48IS0tIUZvbnQgQXdlc29tZSBGcmVlIDYuNy4yIGJ5IEBmb250YXdlc29tZSAtIGh0dHBzOi8vZm9udGF3ZXNvbWUuY29tIExpY2Vuc2UgLSBodHRwczovL2ZvbnRhd2Vzb21lLmNvbS9saWNlbnNlL2ZyZWUgQ29weXJpZ2h0IDIwMjUgRm9udGljb25zLCBJbmMuLS0+PHBhdGggZD0iTTIwOCAwTDMzMi4xIDBjMTIuNyAwIDI0LjkgNS4xIDMzLjkgMTQuMWw2Ny45IDY3LjljOSA5IDE0LjEgMjEuMiAxNC4xIDMzLjlMNDQ4IDMzNmMwIDI2LjUtMjEuNSA0OC00OCA0OGwtMTkyIDBjLTI2LjUgMC00OC0yMS41LTQ4LTQ4bDAtMjg4YzAtMjYuNSAyMS41LTQ4IDQ4LTQ4ek00OCAxMjhsODAgMCAwIDY0LTY0IDAgMCAyNTYgMTkyIDAgMC0zMiA2NCAwIDAgNDhjMCAyNi41LTIxLjUgNDgtNDggNDhMNDggNTEyYy0yNi41IDAtNDgtMjEuNS00OC00OEwwIDE3NmMwLTI2LjUgMjEuNS00OCA0OC00OHoiLz48L3N2Zz4=);
+        background-repeat: no-repeat;
+        background-size: 14px 14px;
+        background-position: 0;
+        display: inline-block;
+        width: 14px;
+        height: 14px;
+        cursor: pointer;
+        border: none;
+        padding: 0;
+        background-color: transparent;
+    }
+
+    .features {
       font-family: monospace;
-      background-color: var(--sklearn-color-background);
-      border-radius: 1rem;
-      height: 1rem;
-      width: 1rem;
-      text-decoration: none;
-      /* unfitted */
-      color: var(--sklearn-color-unfitted-level-1);
-      border: var(--sklearn-color-unfitted-level-1) 1pt solid;
+      background-color: var(--sklearn-color-unfitted-level-0);
+      border: 1px dotted var(--sklearn-color-border-box);
+      border-radius: .20em;
+      margin-bottom: 0.5em;
+      font-size: inherit; /* Needed for jupyter */
     }
 
-    #sk-container-id-4 a.estimator_doc_link.fitted {
-      /* fitted */
-      border: var(--sklearn-color-fitted-level-1) 1pt solid;
-      color: var(--sklearn-color-fitted-level-1);
+    .features.fitted {
+      background-color: var(--sklearn-color-fitted-level-0);
     }
 
-    /* On hover */
-    #sk-container-id-4 a.estimator_doc_link:hover {
-      /* unfitted */
-      background-color: var(--sklearn-color-unfitted-level-3);
-      color: var(--sklearn-color-background);
-      text-decoration: none;
+    .features summary {
+      cursor: pointer;
+      margin-bottom: 0;
+      text-align: center;
+      padding: .25em;
     }
 
-    #sk-container-id-4 a.estimator_doc_link.fitted:hover {
-      /* fitted */
-      background-color: var(--sklearn-color-fitted-level-3);
+    .features summary .features-summary-content {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5em;
     }
-    </style><div id="sk-container-id-4" class="sk-top-container"><div class="sk-text-repr-fallback"><pre>Pipeline(steps=[(&#x27;columnkernelizer&#x27;,
+
+    .features details[open] > summary {
+      color: var(--sklearn-color-text);
+      background-color: var(--sklearn-color-unfitted-level-2);
+      border-radius: .20em 0 0 0;
+    }
+
+    .features.fitted details[open] > summary {
+      background-color: var(--sklearn-color-fitted-level-2);
+      border-radius: .20em 0 0 0;
+    }
+
+    .features details:hover > summary {
+      margin: 0;
+      background-color: var(--sklearn-color-unfitted-level-2);
+    }
+
+    .features.fitted details:hover > summary {
+      margin: 0;
+      background-color: var(--sklearn-color-fitted-level-2);
+    }
+
+    .features .features-container {
+      max-height: 10em;
+      overflow: auto;
+      scrollbar-width: thin;
+      padding: .25em 0.1rem;
+      background-color: var(--sklearn-color-unfitted-level-0);
+      border-radius: 0 0 .5em .5em;
+    }
+
+    .features.fitted .features-container {
+      background-color: var(--sklearn-color-fitted-level-0);
+    }
+
+    .features .image-container {
+      block-size: 1em;
+      inline-size: 1em;
+      padding: 0;
+      margin: 0%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .features .copy-paste-icon {
+      background-size: 1em 1em;
+      width: 1em;
+      height: 1em;
+      filter: grayscale(100%) opacity(60%);
+    }
+
+    /* The grayscale filter above also applies to the focus ring. Reset it.
+      The copy-paste buttons ring's style lives in estimator.css. */
+    .features .copy-paste-icon:focus-visible {
+      filter: none;
+    }
+
+    .features .features-container table {
+      width: 100%;
+      margin: 0.01em;
+      table-layout: inherit;
+    }
+
+    .features .features-container table tr:nth-child(odd) {
+      background-color: #fff;
+    }
+
+    .features .features-container table tr:nth-child(even) {
+      background-color: #f6f6f6;
+    }
+
+    .features .features-container table tr:hover {
+      background-color: #e0e0e0;
+    }
+
+    .features .features-container table td {
+      text-align: left;
+      padding: 0 0.5em;
+      border: 1px solid rgba(106, 105, 104, 0.232);
+      white-space: nowrap;
+      color: var(--sklearn-color-text);
+    }
+
+    .total_features {
+      display: flex;
+      justify-content: center;
+      margin-top: 0.5em;
+    }
+    </style><body><div id="sk-container-id-4" tabindex="0" role="region" aria-label="Pipeline estimator diagram" class="sk-top-container sk-global"><div class="sk-text-repr-fallback"><pre>Pipeline(steps=[(&#x27;columnkernelizer&#x27;,
                      ColumnKernelizer(transformers=[(&#x27;Feature space 0&#x27;,
                                                      Kernelizer(),
                                                      slice(np.int64(0), np.int64(1000), None)),
@@ -801,47 +1056,956 @@ Define and fit the pipeline
                                                           &#x27;n_alphas_batch&#x27;: 20,
                                                           &#x27;n_iter&#x27;: 100,
                                                           &#x27;n_targets_batch&#x27;: 1000,
-                                                          &#x27;n_targets_batch_refit&#x27;: 200}))])</pre><b>In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. <br />On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.</b></div><div class="sk-container" hidden><div class="sk-item sk-dashed-wrapped"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-6" type="checkbox" ><label for="sk-estimator-id-6" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>Pipeline</div></div><div><a class="sk-estimator-doc-link fitted" rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.6/modules/generated/sklearn.pipeline.Pipeline.html">?<span>Documentation for Pipeline</span></a><span class="sk-estimator-doc-link fitted">i<span>Fitted</span></span></div></label><div class="sk-toggleable__content fitted"><pre>Pipeline(steps=[(&#x27;columnkernelizer&#x27;,
-                     ColumnKernelizer(transformers=[(&#x27;Feature space 0&#x27;,
-                                                     Kernelizer(),
-                                                     slice(np.int64(0), np.int64(1000), None)),
-                                                    (&#x27;Feature space 1&#x27;,
-                                                     Kernelizer(),
-                                                     slice(np.int64(1000), np.int64(2000), None)),
-                                                    (&#x27;Feature space 2&#x27;,
-                                                     Kernelizer(),
-                                                     slice(np.int64(2000), np.int64(3000), None))])),
-                    (&#x27;multiplekernelridgecv&#x27;,
-                     MultipleKernelRidgeCV(kernels=&#x27;precompu...
-           1.00000000e+02, 3.16227766e+02, 1.00000000e+03, 3.16227766e+03,
-           1.00000000e+04, 3.16227766e+04, 1.00000000e+05, 3.16227766e+05,
-           1.00000000e+06, 3.16227766e+06, 1.00000000e+07, 3.16227766e+07,
-           1.00000000e+08, 3.16227766e+08, 1.00000000e+09, 3.16227766e+09,
-           1.00000000e+10]),
-                                                          &#x27;jitter_alphas&#x27;: True,
-                                                          &#x27;n_alphas_batch&#x27;: 20,
-                                                          &#x27;n_iter&#x27;: 100,
-                                                          &#x27;n_targets_batch&#x27;: 1000,
-                                                          &#x27;n_targets_batch_refit&#x27;: 200}))])</pre></div> </div></div><div class="sk-serial"><div class="sk-item sk-dashed-wrapped"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-7" type="checkbox" ><label for="sk-estimator-id-7" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>columnkernelizer: ColumnKernelizer</div></div></label><div class="sk-toggleable__content fitted"><pre>ColumnKernelizer(transformers=[(&#x27;Feature space 0&#x27;, Kernelizer(),
-                                    slice(np.int64(0), np.int64(1000), None)),
-                                   (&#x27;Feature space 1&#x27;, Kernelizer(),
-                                    slice(np.int64(1000), np.int64(2000), None)),
-                                   (&#x27;Feature space 2&#x27;, Kernelizer(),
-                                    slice(np.int64(2000), np.int64(3000), None))])</pre></div> </div></div><div class="sk-parallel"><div class="sk-parallel-item"><div class="sk-item"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-8" type="checkbox" ><label for="sk-estimator-id-8" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>Feature space 0</div></div></label><div class="sk-toggleable__content fitted"><pre>slice(np.int64(0), np.int64(1000), None)</pre></div> </div></div><div class="sk-serial"><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-9" type="checkbox" ><label for="sk-estimator-id-9" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>Kernelizer</div></div></label><div class="sk-toggleable__content fitted"><pre>Kernelizer()</pre></div> </div></div></div></div></div><div class="sk-parallel-item"><div class="sk-item"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-10" type="checkbox" ><label for="sk-estimator-id-10" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>Feature space 1</div></div></label><div class="sk-toggleable__content fitted"><pre>slice(np.int64(1000), np.int64(2000), None)</pre></div> </div></div><div class="sk-serial"><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-11" type="checkbox" ><label for="sk-estimator-id-11" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>Kernelizer</div></div></label><div class="sk-toggleable__content fitted"><pre>Kernelizer()</pre></div> </div></div></div></div></div><div class="sk-parallel-item"><div class="sk-item"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-12" type="checkbox" ><label for="sk-estimator-id-12" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>Feature space 2</div></div></label><div class="sk-toggleable__content fitted"><pre>slice(np.int64(2000), np.int64(3000), None)</pre></div> </div></div><div class="sk-serial"><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-13" type="checkbox" ><label for="sk-estimator-id-13" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>Kernelizer</div></div></label><div class="sk-toggleable__content fitted"><pre>Kernelizer()</pre></div> </div></div></div></div></div></div></div><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-14" type="checkbox" ><label for="sk-estimator-id-14" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>MultipleKernelRidgeCV</div></div></label><div class="sk-toggleable__content fitted"><pre>MultipleKernelRidgeCV(kernels=&#x27;precomputed&#x27;,
-                          solver_params={&#x27;alphas&#x27;: array([1.00000000e-10, 3.16227766e-10, 1.00000000e-09, 3.16227766e-09,
-           1.00000000e-08, 3.16227766e-08, 1.00000000e-07, 3.16227766e-07,
-           1.00000000e-06, 3.16227766e-06, 1.00000000e-05, 3.16227766e-05,
-           1.00000000e-04, 3.16227766e-04, 1.00000000e-03, 3.16227766e-03,
-           1.00000000e-02, 3.16227766e-02, 1.000...
-           1.00000000e+02, 3.16227766e+02, 1.00000000e+03, 3.16227766e+03,
-           1.00000000e+04, 3.16227766e+04, 1.00000000e+05, 3.16227766e+05,
-           1.00000000e+06, 3.16227766e+06, 1.00000000e+07, 3.16227766e+07,
-           1.00000000e+08, 3.16227766e+08, 1.00000000e+09, 3.16227766e+09,
-           1.00000000e+10]),
-                                         &#x27;jitter_alphas&#x27;: True,
-                                         &#x27;n_alphas_batch&#x27;: 20, &#x27;n_iter&#x27;: 100,
-                                         &#x27;n_targets_batch&#x27;: 1000,
-                                         &#x27;n_targets_batch_refit&#x27;: 200})</pre></div> </div></div></div></div></div></div>
+                                                          &#x27;n_targets_batch_refit&#x27;: 200}))])</pre><b>In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. <br />On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.</b></div><div class="sk-container" hidden><div class="sk-item sk-dashed-wrapped"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><details class="sk-toggleable" ><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>Pipeline</span></span><span><a class="sk-estimator-doc-link fitted" rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.pipeline.Pipeline.html">?<span>Documentation for Pipeline</span></a><span class="sk-estimator-doc-link fitted">i<span>Fitted</span></span></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="">
+            <div class="estimator-table">
+                <details>
+                    <summary>Parameters</summary>
+                    <table class="parameters-table">
+                      <tbody>
+                    
+            <tr class="user-set">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy steps to clipboard"
+                     onclick="copyToClipboard('steps',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-steps;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.pipeline.Pipeline.html#:~:text=steps,-list%20of%20tuples">
+                steps
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-steps;">
+                steps: list of tuples<br><br>List of (name of step, estimator) tuples that are to be chained in<br>sequential order. To be compatible with the scikit-learn API, all steps<br>must define `fit`. All non-last steps must also define `transform`. See<br>:ref:`Combining Estimators &lt;combining_estimators&gt;` for more details.</span>
+            </a>
+        </td>
+                <td class="value">[(&#x27;columnkernelizer&#x27;, ...), (&#x27;multiplekernelridgecv&#x27;, ...)]</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy transform_input to clipboard"
+                     onclick="copyToClipboard('transform_input',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-transform_input;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.pipeline.Pipeline.html#:~:text=transform_input,-tuple%20or%20list%20of%20str%2C%20default%3D%28%22X_val%22%2C%29">
+                transform_input
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-transform_input;">
+                transform_input: tuple or list of str, default=(&quot;X_val&quot;,)<br><br>The names of the :term:`metadata` parameters that should be transformed by the<br>pipeline before passing it to the step consuming it.<br><br>This enables transforming some input arguments to ``fit`` (other than ``X``)<br>to be transformed by the steps of the pipeline up to the step which requires<br>them. Requirement is defined via :ref:`metadata routing &lt;metadata_routing&gt;`.<br>For instance, this can be used to pass a validation set through the pipeline.<br><br>By default, the validation set `X_val` is always transformed.<br><br>You can only use this if metadata routing is enabled, which you<br>can enable using ``sklearn.set_config(enable_metadata_routing=True)``.<br><br>.. versionadded:: 1.6<br><br>.. versionchanged:: 1.10<br>    The default changed from `None` to `(&quot;X_val&quot;,)`.</span>
+            </a>
+        </td>
+                <td class="value">(&#x27;X_val&#x27;,)</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy memory to clipboard"
+                     onclick="copyToClipboard('memory',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-memory;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.pipeline.Pipeline.html#:~:text=memory,-str%20or%20object%20with%20the%20joblib.Memory%20interface%2C%20default%3DNone">
+                memory
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-memory;">
+                memory: str or object with the joblib.Memory interface, default=None<br><br>Used to cache the fitted transformers of the pipeline. The last step<br>will never be cached, even if it is a transformer. By default, no<br>caching is performed. If a string is given, it is the path to the<br>caching directory. Enabling caching triggers a clone of the transformers<br>before fitting. Therefore, the transformer instance given to the<br>pipeline cannot be inspected directly. Use the attribute ``named_steps``<br>or ``steps`` to inspect estimators within the pipeline. Caching the<br>transformers is advantageous when fitting is time consuming. See<br>:ref:`sphx_glr_auto_examples_neighbors_plot_caching_nearest_neighbors.py`<br>for an example on how to enable caching.</span>
+            </a>
+        </td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy verbose to clipboard"
+                     onclick="copyToClipboard('verbose',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-verbose;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.pipeline.Pipeline.html#:~:text=verbose,-bool%2C%20default%3DFalse">
+                verbose
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-verbose;">
+                verbose: bool, default=False<br><br>If True, the time elapsed while fitting each step will be printed as it<br>is completed.</span>
+            </a>
+        </td>
+                <td class="value">False</td>
+            </tr>
+    
+                      </tbody>
+                    </table>
+                </details>
+            </div>
+    
+            <div class="estimator-table">
+                <details>
+                    <summary>Fitted attributes</summary>
+                    <table class="parameters-table">
+                        <tbody>
+                            <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Value</th>
+                            </tr>
+                        
+           <tr class="default">
+               <td class="param">
+            <a class="param-doc-link"
+                style="anchor-name: --doc-link-n_features_in_;"
+                rel="noreferrer" target="_blank" href="https://scikit-learn.org/1.10/modules/generated/sklearn.pipeline.Pipeline.html#:~:text=n_features_in_,-int">
+                n_features_in_
+                <span class="param-doc-description" tabindex="-1"
+                style="position-anchor: --doc-link-n_features_in_;">
+                n_features_in_: int<br><br>Number of features seen during :term:`fit`. Only defined if the<br>underlying first estimator in `steps` exposes such an attribute<br>when fit.</span>
+            </a>
+        </td>
+               <td class="fitted-att-type">int</td>
+               <td>3000</td>
+
+
+           </tr>
+    
+                        </tbody>
+                    </table>
+                </details>
+            </div>
+        </div></details></div></div><div class="sk-serial"><div class="sk-item sk-dashed-wrapped"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><details class="sk-toggleable" ><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>columnkernelizer: ColumnKernelizer</span></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="columnkernelizer__">
+            <div class="estimator-table">
+                <details>
+                    <summary>Parameters</summary>
+                    <table class="parameters-table">
+                      <tbody>
+                    
+            <tr class="user-set">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy transformers to clipboard"
+                     onclick="copyToClipboard('transformers',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">transformers</td>
+                <td class="value">[(&#x27;Feature space 0&#x27;, ...), (&#x27;Feature space 1&#x27;, ...), ...]</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy remainder to clipboard"
+                     onclick="copyToClipboard('remainder',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">remainder</td>
+                <td class="value">&#x27;drop&#x27;</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy n_jobs to clipboard"
+                     onclick="copyToClipboard('n_jobs',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">n_jobs</td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy transformer_weights to clipboard"
+                     onclick="copyToClipboard('transformer_weights',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">transformer_weights</td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy verbose to clipboard"
+                     onclick="copyToClipboard('verbose',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">verbose</td>
+                <td class="value">False</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy force_cpu to clipboard"
+                     onclick="copyToClipboard('force_cpu',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">force_cpu</td>
+                <td class="value">False</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy force_int_remainder_cols to clipboard"
+                     onclick="copyToClipboard('force_int_remainder_cols',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">force_int_remainder_cols</td>
+                <td class="value">True</td>
+            </tr>
+    
+                      </tbody>
+                    </table>
+                </details>
+            </div>
+    
+            <div class="estimator-table">
+                <details>
+                    <summary>Fitted attributes</summary>
+                    <table class="parameters-table">
+                        <tbody>
+                            <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Value</th>
+                            </tr>
+                        
+           <tr class="default">
+               <td class="param">n_features_in_</td>
+               <td class="fitted-att-type">int</td>
+               <td>3000</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">named_transformers_</td>
+               <td class="fitted-att-type">Bunch</td>
+               <td>{&#x27;Feature spa... Kernelizer()}</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">output_indices_</td>
+               <td class="fitted-att-type">dict</td>
+               <td>{&#x27;Fe... 0&#x27;: slice(0, 600, None), &#x27;Fe... 1&#x27;: slice(600, 1200, None), &#x27;Fe... 2&#x27;: slice(1200, 1800, None), &#x27;re...er&#x27;: slice(0, 0, None)}</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">sparse_output_</td>
+               <td class="fitted-att-type">bool</td>
+               <td>False</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">transformers_</td>
+               <td class="fitted-att-type">list</td>
+               <td>[(&#x27;Fe... 0&#x27;, Kernelizer(), slice(np.int6...4(1000), None)), (&#x27;Fe... 1&#x27;, Kernelizer(), slice(np.int6...4(2000), None)), (&#x27;Fe... 2&#x27;, Kernelizer(), slice(np.int6...4(3000), None))]</td>
+
+
+           </tr>
+    
+                        </tbody>
+                    </table>
+                </details>
+            </div>
+        </div></details></div></div><div class="sk-parallel"><div class="sk-parallel-item"><div class="sk-item"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><details class="sk-toggleable" ><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>Feature space 0</span></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="columnkernelizer__Feature space 0__"><pre>slice(np.int64(0), np.int64(1000), None)</pre></div></details></div></div><div class="sk-serial"><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><details class="sk-toggleable" ><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>Kernelizer</span></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="columnkernelizer__Feature space 0__">
+            <div class="estimator-table">
+                <details>
+                    <summary>Parameters</summary>
+                    <table class="parameters-table">
+                      <tbody>
+                    
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernel to clipboard"
+                     onclick="copyToClipboard('kernel',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">kernel</td>
+                <td class="value">&#x27;linear&#x27;</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernel_params to clipboard"
+                     onclick="copyToClipboard('kernel_params',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">kernel_params</td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy force_cpu to clipboard"
+                     onclick="copyToClipboard('force_cpu',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">force_cpu</td>
+                <td class="value">False</td>
+            </tr>
+    
+                      </tbody>
+                    </table>
+                </details>
+            </div>
+    
+            <div class="estimator-table">
+                <details>
+                    <summary>Fitted attributes</summary>
+                    <table class="parameters-table">
+                        <tbody>
+                            <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Value</th>
+                            </tr>
+                        
+           <tr class="default">
+               <td class="param">X_fit_</td>
+               <td class="fitted-att-type">ndarray[float32](600, 1000)</td>
+               <td>[[ 0.4 ,-0.1 , 0.69,..., 0.67,-0.57, 0.59],
+     [ 1.3 , 0.96, 0.1 ,...,-0.85,-0.17,-0.73],
+     [-0.77,-0.11,-0.75,...,-1.21, 0.33,-0.14],
+     ...,
+     [-1.39, 1.16,-0.1 ,..., 0.16,-0.93,-0.05],
+     [-0.98,-0.27,-1.45,..., 1.79,-0.85, 0.04],
+     [ 2.02, 0.08, 1.1 ,...,-0.12,-0.09,-0.02]]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">dtype_</td>
+               <td class="fitted-att-type">str</td>
+               <td>&#x27;float32&#x27;</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">n_features_in_</td>
+               <td class="fitted-att-type">int</td>
+               <td>1000</td>
+
+
+           </tr>
+    
+                        </tbody>
+                    </table>
+                </details>
+            </div>
+        </div></details></div></div></div></div></div><div class="sk-parallel-item"><div class="sk-item"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><details class="sk-toggleable" ><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>Feature space 1</span></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="columnkernelizer__Feature space 1__"><pre>slice(np.int64(1000), np.int64(2000), None)</pre></div></details></div></div><div class="sk-serial"><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><details class="sk-toggleable" ><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>Kernelizer</span></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="columnkernelizer__Feature space 1__">
+            <div class="estimator-table">
+                <details>
+                    <summary>Parameters</summary>
+                    <table class="parameters-table">
+                      <tbody>
+                    
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernel to clipboard"
+                     onclick="copyToClipboard('kernel',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">kernel</td>
+                <td class="value">&#x27;linear&#x27;</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernel_params to clipboard"
+                     onclick="copyToClipboard('kernel_params',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">kernel_params</td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy force_cpu to clipboard"
+                     onclick="copyToClipboard('force_cpu',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">force_cpu</td>
+                <td class="value">False</td>
+            </tr>
+    
+                      </tbody>
+                    </table>
+                </details>
+            </div>
+    
+            <div class="estimator-table">
+                <details>
+                    <summary>Fitted attributes</summary>
+                    <table class="parameters-table">
+                        <tbody>
+                            <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Value</th>
+                            </tr>
+                        
+           <tr class="default">
+               <td class="param">X_fit_</td>
+               <td class="fitted-att-type">ndarray[float32](600, 1000)</td>
+               <td>[[ 1.44,-1.18,-0.67,..., 0.76, 0.06,-0.01],
+     [ 2.42, 0.67, 0.32,...,-1.13,-1.09, 0.3 ],
+     [ 0.1 , 0.89, 0.21,...,-1.29, 0.3 ,-1.12],
+     ...,
+     [ 0.14,-0.08,-1.39,...,-0.04, 1.01, 0.91],
+     [ 0.9 , 1.33,-0.89,...,-1.72,-0.13, 1.49],
+     [ 0.29, 0.52, 1.18,..., 0.64, 0.08, 0.77]]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">dtype_</td>
+               <td class="fitted-att-type">str</td>
+               <td>&#x27;float32&#x27;</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">n_features_in_</td>
+               <td class="fitted-att-type">int</td>
+               <td>1000</td>
+
+
+           </tr>
+    
+                        </tbody>
+                    </table>
+                </details>
+            </div>
+        </div></details></div></div></div></div></div><div class="sk-parallel-item"><div class="sk-item"><div class="sk-label-container"><div class="sk-label fitted sk-toggleable"><details class="sk-toggleable" ><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>Feature space 2</span></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="columnkernelizer__Feature space 2__"><pre>slice(np.int64(2000), np.int64(3000), None)</pre></div></details></div></div><div class="sk-serial"><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><details class="sk-toggleable" ><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>Kernelizer</span></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="columnkernelizer__Feature space 2__">
+            <div class="estimator-table">
+                <details>
+                    <summary>Parameters</summary>
+                    <table class="parameters-table">
+                      <tbody>
+                    
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernel to clipboard"
+                     onclick="copyToClipboard('kernel',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">kernel</td>
+                <td class="value">&#x27;linear&#x27;</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernel_params to clipboard"
+                     onclick="copyToClipboard('kernel_params',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">kernel_params</td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy force_cpu to clipboard"
+                     onclick="copyToClipboard('force_cpu',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">force_cpu</td>
+                <td class="value">False</td>
+            </tr>
+    
+                      </tbody>
+                    </table>
+                </details>
+            </div>
+    
+            <div class="estimator-table">
+                <details>
+                    <summary>Fitted attributes</summary>
+                    <table class="parameters-table">
+                        <tbody>
+                            <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Value</th>
+                            </tr>
+                        
+           <tr class="default">
+               <td class="param">X_fit_</td>
+               <td class="fitted-att-type">ndarray[float32](600, 1000)</td>
+               <td>[[-1.45,-0.99,-0.6 ,...,-1.48,-2.87,-2.18],
+     [ 0.  , 0.02,-1.36,..., 0.33, 1.67, 2.24],
+     [-0.81,-0.68, 1.  ,...,-1.08, 0.06,-2.56],
+     ...,
+     [-1.54, 0.22, 0.46,..., 0.1 ,-0.7 , 0.45],
+     [ 0.56, 1.07, 0.64,..., 0.12,-0.78,-1.92],
+     [-1.08,-0.38,-0.8 ,...,-0.88,-1.15, 0.92]]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">dtype_</td>
+               <td class="fitted-att-type">str</td>
+               <td>&#x27;float32&#x27;</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">n_features_in_</td>
+               <td class="fitted-att-type">int</td>
+               <td>1000</td>
+
+
+           </tr>
+    
+                        </tbody>
+                    </table>
+                </details>
+            </div>
+        </div></details></div></div></div></div></div></div></div><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><details class="sk-toggleable" ><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>MultipleKernelRidgeCV</span></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="multiplekernelridgecv__">
+            <div class="estimator-table">
+                <details>
+                    <summary>Parameters</summary>
+                    <table class="parameters-table">
+                      <tbody>
+                    
+            <tr class="user-set">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernels to clipboard"
+                     onclick="copyToClipboard('kernels',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">kernels</td>
+                <td class="value">&#x27;precomputed&#x27;</td>
+            </tr>
+    
+
+            <tr class="user-set">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy solver_params to clipboard"
+                     onclick="copyToClipboard('solver_params',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">solver_params</td>
+                <td class="value">{&#x27;alphas&#x27;: array([1.0000...00000000e+10]), &#x27;jitter_alphas&#x27;: True, &#x27;n_alphas_batch&#x27;: 20, &#x27;n_iter&#x27;: 100, ...}</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernels_params to clipboard"
+                     onclick="copyToClipboard('kernels_params',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">kernels_params</td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy solver to clipboard"
+                     onclick="copyToClipboard('solver',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">solver</td>
+                <td class="value">&#x27;random_search&#x27;</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy fit_intercept to clipboard"
+                     onclick="copyToClipboard('fit_intercept',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">fit_intercept</td>
+                <td class="value">False</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy cv to clipboard"
+                     onclick="copyToClipboard('cv',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">cv</td>
+                <td class="value">5</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy random_state to clipboard"
+                     onclick="copyToClipboard('random_state',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">random_state</td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy Y_in_cpu to clipboard"
+                     onclick="copyToClipboard('Y_in_cpu',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">Y_in_cpu</td>
+                <td class="value">False</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy force_cpu to clipboard"
+                     onclick="copyToClipboard('force_cpu',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">force_cpu</td>
+                <td class="value">False</td>
+            </tr>
+    
+                      </tbody>
+                    </table>
+                </details>
+            </div>
+    
+            <div class="estimator-table">
+                <details>
+                    <summary>Fitted attributes</summary>
+                    <table class="parameters-table">
+                        <tbody>
+                            <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Value</th>
+                            </tr>
+                        
+           <tr class="default">
+               <td class="param">X_fit_</td>
+               <td class="fitted-att-type">NoneType</td>
+               <td>None</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">best_alphas_</td>
+               <td class="fitted-att-type">ndarray[float32](50,)</td>
+               <td>[56.92, 0.  , 0.  ,..., 0.  ,34.12,14.68]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">cv_scores_</td>
+               <td class="fitted-att-type">ndarray[float32](100, 50)</td>
+               <td>[[-0.89,-0.85,-0.81,...,-0.9 ,-0.8 ,-0.86],
+     [-1.01,-0.98,-0.88,...,-0.96,-0.73,-0.92],
+     [-1.01,-1.01,-0.59,...,-0.66,-0.99,-0.91],
+     ...,
+     [-0.94,-0.91,-0.76,...,-0.86,-0.81,-0.86],
+     [-1.02,-1.  ,-1.  ,...,-1.02,-0.72,-0.99],
+     [-0.84,-0.77,-0.85,...,-0.91,-0.83,-0.87]]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">deltas_</td>
+               <td class="fitted-att-type">ndarray[float32](3, 50)</td>
+               <td>[[ -6.63,  8.3 , 22.43,..., 23.46, -7.23, -3.72],
+     [ -4.12, 11.93,  7.42,..., 20.82, -5.26, -3.83],
+     [-22.66,  1.53, 19.1 ,..., 13.93, -3.75, -3.8 ]]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">dtype_</td>
+               <td class="fitted-att-type">str</td>
+               <td>&#x27;float32&#x27;</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">dual_coef_</td>
+               <td class="fitted-att-type">ndarray[float32](600, 50)</td>
+               <td>[[-0.03, 0.  , 0.  ,...,-0.  , 0.05,-0.01],
+     [-0.11, 0.  , 0.  ,..., 0.  , 0.  , 0.01],
+     [-0.09,-0.  ,-0.  ,...,-0.  , 0.08, 0.03],
+     ...,
+     [ 0.08, 0.  ,-0.  ,..., 0.  , 0.03, 0.01],
+     [ 0.01,-0.  , 0.  ,..., 0.  , 0.02, 0.01],
+     [-0.01,-0.  ,-0.  ,...,-0.  , 0.02, 0.01]]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">n_features_in_</td>
+               <td class="fitted-att-type">int</td>
+               <td>600</td>
+
+
+           </tr>
+    
+                        </tbody>
+                    </table>
+                </details>
+            </div>
+        </div></details></div></div></div></div></div></div><script>/*  Authors: The scikit-learn developers
+     SPDX-License-Identifier: BSD-3-Clause
+    */
+
+    function copyToClipboard(text, element) {
+        // Get the parameter prefix from the closest toggleable content
+        const toggleableContent = element.closest('.sk-toggleable__content');
+        const paramPrefix = toggleableContent ? toggleableContent.dataset.paramPrefix : '';
+        const fullParamName = paramPrefix ? `${paramPrefix}${text}` : text;
+
+        const originalStyle = element.style;
+        const computedStyle = window.getComputedStyle(element);
+        const originalWidth = computedStyle.width;
+        const originalHTML = element.innerHTML.replace('Copied!', '');
+
+        navigator.clipboard.writeText(fullParamName)
+            .then(() => {
+                element.style.width = originalWidth;
+                element.style.color = 'green';
+                element.innerHTML = "Copied!";
+
+                setTimeout(() => {
+                    element.innerHTML = originalHTML;
+                    element.style = originalStyle;
+                }, 2000);
+            })
+            .catch(err => {
+                console.error('Failed to copy:', err);
+                element.style.color = 'red';
+                element.innerHTML = "Failed!";
+                setTimeout(() => {
+                    element.innerHTML = originalHTML;
+                    element.style = originalStyle;
+                }, 2000);
+            });
+        return false;
+    }
+
+    document.querySelectorAll('.copy-paste-icon').forEach(function(element) {
+        const toggleableContent = element.closest('.sk-toggleable__content');
+        const paramPrefix = toggleableContent ? toggleableContent.dataset.paramPrefix : '';
+
+        const parent = element.parentElement;
+        if (!parent || !parent.nextElementSibling) {
+            console.warn('Expected copy-paste icon is missing from the DOM structure');
+            return;
+        }
+
+        const paramName = element.parentElement.nextElementSibling
+            .textContent.trim().split(' ')[0];
+        const fullParamName = paramPrefix ? `${paramPrefix}${paramName}` : paramName;
+
+        element.setAttribute('title', fullParamName);
+    });
+
+    /**
+     * Copy the list of feature names formatted as a Python list.
+     *
+     * @param {HTMLElement} element - The copy button inside a `.features` block; its siblings
+     *   contain a `details` element and a table containing feature named.
+     * @returns {boolean} Always returns `false` so callers can prevent the default click behavior.
+     */
+    function copyFeatureNamesToClipboard(element) {
+        var detailsElem = element.closest('.features').querySelector('details');
+        var wasOpen = detailsElem.open;
+        detailsElem.open = true;
+        var content = element.closest('.features').querySelector('tbody')
+                      .innerText.trim();
+        if (!wasOpen) detailsElem.open = false;
+        const rows = content.split('\n').map(row => `    "${row}"`);
+        const formattedText = `[\n${rows.join(',\n')},\n]`;
+        const originalHTML = element.innerHTML.replace('✔', '');
+        const originalStyle = element.style;
+        const copyMark = document.createElement('span');
+        copyMark.innerHTML = '✔';
+        copyMark.style.color = 'blue';
+        copyMark.style.fontSize = '1em';
+
+        navigator.clipboard.writeText(formattedText)
+            .then(() => {
+                /* Hide only the icon image: display none would remove the
+                 * focused button and drop keyboard focus to the page body. */
+                element.style.backgroundImage = 'none';
+                element.appendChild(copyMark);
+
+                setTimeout(() => {
+                    copyMark.remove();
+                    element.innerHTML = originalHTML;
+                    element.style.backgroundImage = '';
+                    element.style = originalStyle;
+                }, 1000);
+            })
+            .catch(err => {
+                console.error('Failed to copy:', err);
+                element.style.color = 'orange';
+                element.innerHTML = "Failed!";
+                setTimeout(() => {
+                    element.innerHTML = originalHTML;
+                    element.style = originalStyle;
+                }, 1000);
+            });
+        return false;
+    }
+
+    /* Prevent keys pressed inside a diagram from triggering notebook actions
+     * (entering edit mode, moving the cell selection, scrolling the notebook).
+     * The listener is on `window` in the capture phase because the notebook
+     * processes its shortcuts on the document during capture, before any
+     * listener attached inside the page body would run.
+     */
+    if (!window.skEstimatorKeydownGuard) {
+        window.skEstimatorKeydownGuard = true;
+        window.addEventListener('keydown', function(event) {
+            const container = event.target instanceof Element
+                ? event.target.closest('.sk-top-container') : null;
+            if (container === null) {
+                return;
+            }
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.stopPropagation();
+                /* Space only has a native action on summaries and buttons.
+                 * Anywhere else its default is to scroll the notebook, which
+                 * moves the focused element out of view. */
+                if (event.key === ' ' && !event.target.matches('summary, button')) {
+                    event.preventDefault();
+                }
+            } else if (event.key === 'Escape') {
+                /* Step back out to the diagram itself, so the keyboard position
+                 * stays inside it instead of dropping to the page body. */
+                event.target.blur();
+                container.focus();
+                event.stopPropagation();
+            }
+        }, true);
+    }
+
+    /**
+     * Adapted from Skrub
+     * https://github.com/skrub-data/skrub/blob/403466d1d5d4dc76a7ef569b3f8228db59a31dc3/skrub/_reporting/_data/templates/report.js#L789
+     * @returns "light" or "dark"
+     */
+    function detectTheme(element) {
+        const body = document.querySelector('body');
+
+        // Check VSCode theme
+        const themeKindAttr = body.getAttribute('data-vscode-theme-kind');
+        const themeNameAttr = body.getAttribute('data-vscode-theme-name');
+
+        if (themeKindAttr && themeNameAttr) {
+            const themeKind = themeKindAttr.toLowerCase();
+            const themeName = themeNameAttr.toLowerCase();
+
+            if (themeKind.includes("dark") || themeName.includes("dark")) {
+                return "dark";
+            }
+            if (themeKind.includes("light") || themeName.includes("light")) {
+                return "light";
+            }
+        }
+
+        // Check Jupyter theme
+        if (body.getAttribute('data-jp-theme-light') === 'false') {
+            return 'dark';
+        } else if (body.getAttribute('data-jp-theme-light') === 'true') {
+            return 'light';
+        }
+
+        // Guess based on a parent element's color
+        const color = window.getComputedStyle(element.parentNode, null).getPropertyValue('color');
+        const match = color.match(/^rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)\s*$/i);
+        if (match) {
+            const [r, g, b] = [
+                parseFloat(match[1]),
+                parseFloat(match[2]),
+                parseFloat(match[3])
+            ];
+
+            // https://en.wikipedia.org/wiki/HSL_and_HSV#Lightness
+            const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+
+            if (luma > 180) {
+                // If the text is very bright we have a dark theme
+                return 'dark';
+            }
+            if (luma < 75) {
+                // If the text is very dark we have a light theme
+                return 'light';
+            }
+            // Otherwise fall back to the next heuristic.
+        }
+
+        // Fallback to system preference
+        return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+
+    function forceTheme(elementId) {
+        const estimatorElement = document.querySelector(`#${elementId}`);
+        if (estimatorElement === null) {
+            console.error(`Element with id ${elementId} not found.`);
+        } else {
+            const theme = detectTheme(estimatorElement);
+            estimatorElement.classList.add(theme);
+        }
+    }
+
+    forceTheme('sk-container-id-4');</script></body>
     </div>
     <br />
     <br />
@@ -910,7 +2074,7 @@ Fit the baseline model ``KernelRidgeCV``
 .. raw:: html
 
     <div class="output_subarea output_html rendered_html output_result">
-    <style>#sk-container-id-5 {
+    <style>.sk-global {
       /* Definition of color scheme common for light and dark mode */
       --sklearn-color-text: #000;
       --sklearn-color-text-muted: #666;
@@ -925,43 +2089,51 @@ Fit the baseline model ``KernelRidgeCV``
       --sklearn-color-fitted-level-1: #d4ebff;
       --sklearn-color-fitted-level-2: #b3dbfd;
       --sklearn-color-fitted-level-3: cornflowerblue;
-
-      /* Specific color for light theme */
-      --sklearn-color-text-on-default-background: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, black)));
-      --sklearn-color-background: var(--sg-background-color, var(--theme-background, var(--jp-layout-color0, white)));
-      --sklearn-color-border-box: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, black)));
-      --sklearn-color-icon: #696969;
-
-      @media (prefers-color-scheme: dark) {
-        /* Redefinition of color scheme for dark theme */
-        --sklearn-color-text-on-default-background: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, white)));
-        --sklearn-color-background: var(--sg-background-color, var(--theme-background, var(--jp-layout-color0, #111)));
-        --sklearn-color-border-box: var(--sg-text-color, var(--theme-code-foreground, var(--jp-content-font-color1, white)));
-        --sklearn-color-icon: #878787;
-      }
+      /* Chosen to keep at least 3:1 contrast (WCAG 1.4.11) against every
+      background (in both light and dark themes). */
+      --sklearn-color-focus: #8f3ce0;
     }
 
-    #sk-container-id-5 {
+    .sk-global.light {
+      /* Specific color for light theme */
+      --sklearn-color-text-on-default-background: black;
+      --sklearn-color-background: white;
+      --sklearn-color-border-box: black;
+      --sklearn-color-icon: #696969;
+    }
+
+    .sk-global.dark {
+      --sklearn-color-text-on-default-background: white;
+      --sklearn-color-background: #111;
+      --sklearn-color-border-box: white;
+      --sklearn-color-icon: #878787;
+    }
+
+    .sk-global {
       color: var(--sklearn-color-text);
     }
 
-    #sk-container-id-5 pre {
+    .sk-global pre {
       padding: 0;
     }
 
-    #sk-container-id-5 input.sk-hidden--visually {
-      border: 0;
-      clip: rect(1px 1px 1px 1px);
-      clip: rect(1px, 1px, 1px, 1px);
-      height: 1px;
-      margin: -1px;
-      overflow: hidden;
-      padding: 0;
-      position: absolute;
-      width: 1px;
+    /* The first selector is the scrollable container itself which is focusable. */
+    .sk-global:focus-visible,
+    .sk-global :focus-visible {
+      outline: 2px solid var(--sklearn-color-focus);
+      outline-offset: -2px;
+      border-radius: 0.25em;
     }
 
-    #sk-container-id-5 div.sk-dashed-wrapped {
+    /* Focus ring sits outside copy-paste icon.
+       The outline is repeated because notebooks sets it. We need
+       a more specific selector than the generic rule above. */
+    .sk-global .copy-paste-icon:focus-visible {
+        outline: 2px solid var(--sklearn-color-focus);
+        outline-offset: 2px;
+    }
+
+    .sk-global div.sk-dashed-wrapped {
       border: 1px dashed var(--sklearn-color-line);
       margin: 0 0.4em 0.5em 0.4em;
       box-sizing: border-box;
@@ -969,7 +2141,7 @@ Fit the baseline model ``KernelRidgeCV``
       background-color: var(--sklearn-color-background);
     }
 
-    #sk-container-id-5 div.sk-container {
+    .sk-global div.sk-container {
       /* jupyter's `normalize.less` sets `[hidden] { display: none; }`
          but bootstrap.min.css set `[hidden] { display: none !important; }`
          so we also need the `!important` here to be able to override the
@@ -979,7 +2151,7 @@ Fit the baseline model ``KernelRidgeCV``
       position: relative;
     }
 
-    #sk-container-id-5 div.sk-text-repr-fallback {
+    .sk-global div.sk-text-repr-fallback {
       display: none;
     }
 
@@ -995,14 +2167,14 @@ Fit the baseline model ``KernelRidgeCV``
 
     /* Parallel-specific style estimator block */
 
-    #sk-container-id-5 div.sk-parallel-item::after {
+    .sk-global div.sk-parallel-item::after {
       content: "";
       width: 100%;
       border-bottom: 2px solid var(--sklearn-color-text-on-default-background);
       flex-grow: 1;
     }
 
-    #sk-container-id-5 div.sk-parallel {
+    .sk-global div.sk-parallel {
       display: flex;
       align-items: stretch;
       justify-content: center;
@@ -1010,28 +2182,28 @@ Fit the baseline model ``KernelRidgeCV``
       position: relative;
     }
 
-    #sk-container-id-5 div.sk-parallel-item {
+    .sk-global div.sk-parallel-item {
       display: flex;
       flex-direction: column;
     }
 
-    #sk-container-id-5 div.sk-parallel-item:first-child::after {
+    .sk-global div.sk-parallel-item:first-child::after {
       align-self: flex-end;
       width: 50%;
     }
 
-    #sk-container-id-5 div.sk-parallel-item:last-child::after {
+    .sk-global div.sk-parallel-item:last-child::after {
       align-self: flex-start;
       width: 50%;
     }
 
-    #sk-container-id-5 div.sk-parallel-item:only-child::after {
+    .sk-global div.sk-parallel-item:only-child::after {
       width: 0;
     }
 
     /* Serial-specific style estimator block */
 
-    #sk-container-id-5 div.sk-serial {
+    .sk-global div.sk-serial {
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -1049,61 +2221,66 @@ Fit the baseline model ``KernelRidgeCV``
 
     /* Pipeline and ColumnTransformer style (default) */
 
-    #sk-container-id-5 div.sk-toggleable {
+    .sk-global div.sk-toggleable {
       /* Default theme specific background. It is overwritten whether we have a
       specific estimator or a Pipeline/ColumnTransformer */
       background-color: var(--sklearn-color-background);
     }
 
     /* Toggleable label */
-    #sk-container-id-5 label.sk-toggleable__label {
+    .sk-global summary.sk-toggleable__label {
       cursor: pointer;
-      display: flex;
+      text-align: center;
       width: 100%;
       margin-bottom: 0;
       padding: 0.5em;
       box-sizing: border-box;
-      text-align: center;
-      align-items: start;
-      justify-content: space-between;
-      gap: 0.5em;
     }
 
-    #sk-container-id-5 label.sk-toggleable__label .caption {
+    .sk-global summary::marker {
+      color: var(--sklearn-color-icon)
+    }
+
+    .sk-global summary.sk-toggleable__label--no-marker {
+      list-style: none;
+    }
+
+    /* Lay out the label content (name + doc link) in a row next to the marker. */
+    .sk-global summary.sk-toggleable__label .sk-toggleable__label-content {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5em;
+      margin-left: 0.5em;
+    }
+
+    /* Stack the estimator name/caption with flex, since they are spans.
+      <summary> only accepts phrasing content */
+    .sk-global summary.sk-toggleable__label .sk-toggleable__label-name {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .sk-global summary.sk-toggleable__label .caption {
       font-size: 0.6rem;
       font-weight: lighter;
       color: var(--sklearn-color-text-muted);
     }
 
-    #sk-container-id-5 label.sk-toggleable__label-arrow:before {
-      /* Arrow on the left of the label */
-      content: "▸";
-      float: left;
-      margin-right: 0.25em;
-      color: var(--sklearn-color-icon);
-    }
-
-    #sk-container-id-5 label.sk-toggleable__label-arrow:hover:before {
-      color: var(--sklearn-color-text);
-    }
-
     /* Toggleable content - dropdown */
 
-    #sk-container-id-5 div.sk-toggleable__content {
-      max-height: 0;
-      max-width: 0;
-      overflow: hidden;
+    .sk-global div.sk-toggleable__content {
+      display: none;
       text-align: left;
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-0);
     }
 
-    #sk-container-id-5 div.sk-toggleable__content.fitted {
+    .sk-global div.sk-toggleable__content.fitted {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-0);
     }
 
-    #sk-container-id-5 div.sk-toggleable__content pre {
+    .sk-global div.sk-toggleable__content pre {
       margin: 0.2em;
       border-radius: 0.25em;
       color: var(--sklearn-color-text);
@@ -1111,79 +2288,70 @@ Fit the baseline model ``KernelRidgeCV``
       background-color: var(--sklearn-color-unfitted-level-0);
     }
 
-    #sk-container-id-5 div.sk-toggleable__content.fitted pre {
+    .sk-global div.sk-toggleable__content.fitted pre {
       /* unfitted */
       background-color: var(--sklearn-color-fitted-level-0);
     }
 
-    #sk-container-id-5 input.sk-toggleable__control:checked~div.sk-toggleable__content {
+    .sk-global details[open] > div.sk-toggleable__content {
       /* Expand drop-down */
-      max-height: 200px;
-      max-width: 100%;
-      overflow: auto;
-    }
-
-    #sk-container-id-5 input.sk-toggleable__control:checked~label.sk-toggleable__label-arrow:before {
-      content: "▾";
+      display: block;
+      width: 100%;
+      overflow: visible;
     }
 
     /* Pipeline/ColumnTransformer-specific style */
 
-    #sk-container-id-5 div.sk-label input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-label details[open] > summary.sk-toggleable__label {
       color: var(--sklearn-color-text);
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
-    #sk-container-id-5 div.sk-label.fitted input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-label.fitted details[open] > summary.sk-toggleable__label {
       background-color: var(--sklearn-color-fitted-level-2);
     }
 
     /* Estimator-specific style */
 
     /* Colorize estimator box */
-    #sk-container-id-5 div.sk-estimator input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-estimator details[open] > summary.sk-toggleable__label {
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
-    #sk-container-id-5 div.sk-estimator.fitted input.sk-toggleable__control:checked~label.sk-toggleable__label {
+    .sk-global div.sk-estimator.fitted details[open] > summary.sk-toggleable__label {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-2);
     }
 
-    #sk-container-id-5 div.sk-label label.sk-toggleable__label,
-    #sk-container-id-5 div.sk-label label {
+    /* Estimator label */
+    .sk-global div.sk-label summary.sk-toggleable__label,
+    .sk-global div.sk-label label {
       /* The background is the default theme color */
       color: var(--sklearn-color-text-on-default-background);
+      font-family: monospace;
+      font-weight: bold;
+      line-height: 1.2em;
     }
 
     /* On hover, darken the color of the background */
-    #sk-container-id-5 div.sk-label:hover label.sk-toggleable__label {
+    .sk-global div.sk-label:hover summary.sk-toggleable__label {
       color: var(--sklearn-color-text);
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
     /* Label box, darken color on hover, fitted */
-    #sk-container-id-5 div.sk-label.fitted:hover label.sk-toggleable__label.fitted {
+    .sk-global div.sk-label.fitted:hover summary.sk-toggleable__label.fitted {
       color: var(--sklearn-color-text);
       background-color: var(--sklearn-color-fitted-level-2);
     }
 
-    /* Estimator label */
-
-    #sk-container-id-5 div.sk-label label {
-      font-family: monospace;
-      font-weight: bold;
-      display: inline-block;
-      line-height: 1.2em;
-    }
-
-    #sk-container-id-5 div.sk-label-container {
+    .sk-global div.sk-label-container {
       text-align: center;
     }
 
     /* Estimator-specific */
-    #sk-container-id-5 div.sk-estimator {
+    .sk-global div.sk-estimator {
       font-family: monospace;
       border: 1px dotted var(--sklearn-color-border-box);
       border-radius: 0.25em;
@@ -1193,18 +2361,18 @@ Fit the baseline model ``KernelRidgeCV``
       background-color: var(--sklearn-color-unfitted-level-0);
     }
 
-    #sk-container-id-5 div.sk-estimator.fitted {
+    .sk-global div.sk-estimator.fitted {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-0);
     }
 
     /* on hover */
-    #sk-container-id-5 div.sk-estimator:hover {
+    .sk-global div.sk-estimator:hover {
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-2);
     }
 
-    #sk-container-id-5 div.sk-estimator.fitted:hover {
+    .sk-global div.sk-estimator.fitted:hover {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-2);
     }
@@ -1220,7 +2388,7 @@ Fit the baseline model ``KernelRidgeCV``
       font-size: smaller;
       line-height: 1em;
       font-family: monospace;
-      background-color: var(--sklearn-color-background);
+      background-color: var(--sklearn-color-unfitted-level-0);
       border-radius: 1em;
       height: 1em;
       width: 1em;
@@ -1228,36 +2396,39 @@ Fit the baseline model ``KernelRidgeCV``
       margin-left: 0.5em;
       text-align: center;
       /* unfitted */
-      border: var(--sklearn-color-unfitted-level-1) 1pt solid;
-      color: var(--sklearn-color-unfitted-level-1);
+      border: var(--sklearn-color-unfitted-level-3) 1pt solid;
+      color: var(--sklearn-color-text);
     }
 
     .sk-estimator-doc-link.fitted,
     a:link.sk-estimator-doc-link.fitted,
     a:visited.sk-estimator-doc-link.fitted {
       /* fitted */
-      border: var(--sklearn-color-fitted-level-1) 1pt solid;
-      color: var(--sklearn-color-fitted-level-1);
+      background-color: var(--sklearn-color-fitted-level-0);
+      border: var(--sklearn-color-fitted-level-3) 1pt solid;
+      color: var(--sklearn-color-text);
     }
 
-    /* On hover */
+    /* On hover.
+       The descendant selectors are needed to outrank `a:link.sk-estimator-doc-link`
+       above, which is more specific than a bare `.sk-estimator-doc-link:hover`. */
     div.sk-estimator:hover .sk-estimator-doc-link:hover,
     .sk-estimator-doc-link:hover,
-    div.sk-label-container:hover .sk-estimator-doc-link:hover,
-    .sk-estimator-doc-link:hover {
+    div.sk-label-container:hover .sk-estimator-doc-link:hover {
       /* unfitted */
       background-color: var(--sklearn-color-unfitted-level-3);
-      color: var(--sklearn-color-background);
+      border: var(--sklearn-color-fitted-level-0) 1pt solid;
+      color: var(--sklearn-color-unfitted-level-0);
       text-decoration: none;
     }
 
     div.sk-estimator.fitted:hover .sk-estimator-doc-link.fitted:hover,
     .sk-estimator-doc-link.fitted:hover,
-    div.sk-label-container:hover .sk-estimator-doc-link.fitted:hover,
-    .sk-estimator-doc-link.fitted:hover {
+    div.sk-label-container:hover .sk-estimator-doc-link.fitted:hover {
       /* fitted */
       background-color: var(--sklearn-color-fitted-level-3);
-      color: var(--sklearn-color-background);
+      border: var(--sklearn-color-fitted-level-0) 1pt solid;
+      color: var(--sklearn-color-fitted-level-0);
       text-decoration: none;
     }
 
@@ -1286,46 +2457,294 @@ Fit the baseline model ``KernelRidgeCV``
       border: var(--sklearn-color-fitted-level-3);
     }
 
-    .sk-estimator-doc-link:hover span {
+    .sk-estimator-doc-link:hover span,
+    .sk-estimator-doc-link:focus-visible span {
       display: block;
     }
 
-    /* "?"-specific style due to the `<a>` HTML tag */
+    /* Focus ring round and outside of the small circular icon */
+    .sk-global .sk-estimator-doc-link:focus-visible {
+      border-radius: 1em;
+      outline-offset: 1px;
+    }
 
-    #sk-container-id-5 a.estimator_doc_link {
-      float: right;
-      font-size: 1rem;
-      line-height: 1em;
+    .sk-top-container.sk-global {
+      /* pydata-sphinx-theme hides overflow, so scrolling is disabled.
+       We need to set it to !important and add tabindex="0" in the HTML
+       to allow keyboard-only users to navigate the display. */
+      overflow-x: scroll !important;
+      max-width: 100%;
+    }
+
+    .estimator-table {
+        font-family: monospace;
+    }
+
+    .estimator-table summary {
+        padding: .5rem;
+        cursor: pointer;
+    }
+
+    .estimator-table summary::marker {
+        font-size: 0.7rem;
+    }
+
+    .estimator-table details[open] {
+        padding-left: 0.1rem;
+        padding-right: 0.1rem;
+        padding-bottom: 0.3rem;
+    }
+
+    .estimator-table .parameters-table {
+        margin-left: auto !important;
+        margin-right: auto !important;
+        margin-top: 0;
+    }
+
+    .estimator-table .parameters-table tr:nth-child(odd) {
+        background-color: #fff;
+    }
+
+    .estimator-table .parameters-table tr:nth-child(even) {
+        background-color: #f6f6f6;
+    }
+
+    .estimator-table .parameters-table tr:hover td {
+        background-color: #e0e0e0;
+    }
+
+    .estimator-table table :is(td, th) {
+        border: 1px solid rgba(106, 105, 104, 0.232);
+    }
+
+    /*
+        `table td`is set in notebook with right text-align.
+        We need to overwrite it.
+        Padding added here so params without a doc link look like params
+        with a link.
+    */
+    .estimator-table table td.param {
+        text-align: left;
+        position: relative;
+        padding: .5em;
+    }
+
+    /*
+        When the cell holds a link, the link brings its own padding
+    */
+    .estimator-table table td.param:has(a.param-doc-link) {
+        padding: 0;
+    }
+
+    .user-set td {
+        color:rgb(255, 94, 0);
+        text-align: left !important;
+    }
+
+    .user-set td.value {
+        color:rgb(255, 94, 0);
+        background-color: transparent;
+    }
+
+    .default td, .estimator-table th {
+        color: black;
+        text-align: left !important;
+    }
+
+    td.fitted-att-type {
+        white-space: preserve nowrap;
+    }
+
+    /*
+        Styles for parameter documentation links
+        We need styling for visited so jupyter doesn't overwrite it
+    */
+    a.param-doc-link,
+    a.param-doc-link:link,
+    a.param-doc-link:visited {
+        text-decoration: underline dashed;
+        text-underline-offset: .3em;
+        color: inherit;
+        display: block;
+        padding: .5em;
+    }
+
+    /* "hack" to make the entire area of the cell containing the link clickable */
+    a.param-doc-link::before {
+        position: absolute;
+        content: "";
+        inset: 0;
+    }
+
+    .param-doc-description {
+        display: none;
+        position: absolute;
+        z-index: 9999;
+        left: 0;
+        padding: .5ex;
+        margin-left: 1.5em;
+        color: var(--sklearn-color-text);
+        box-shadow: .3em .3em .4em #999;
+        width: max-content;
+        text-align: left;
+        max-height: 10em;
+        overflow-y: auto;
+
+        /* unfitted */
+        background: var(--sklearn-color-unfitted-level-0);
+        border: thin solid var(--sklearn-color-unfitted-level-3);
+    }
+
+    @supports(position-area: center right) {
+        .param-doc-description {
+        position-area: center right;
+        position: fixed;
+        margin-left: 0;
+        }
+    }
+
+    /* Fitted state for parameter tooltips */
+    .fitted .param-doc-description {
+        /* fitted */
+        background: var(--sklearn-color-fitted-level-0);
+        border: thin solid var(--sklearn-color-fitted-level-3);
+    }
+
+    /* The tooltip is shown on hover and when the link takes keyboard focus. */
+    .param-doc-link:hover .param-doc-description,
+    .param-doc-link:focus .param-doc-description {
+        display: block;
+    }
+
+    .copy-paste-icon {
+        background-image: url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0NDggNTEyIj48IS0tIUZvbnQgQXdlc29tZSBGcmVlIDYuNy4yIGJ5IEBmb250YXdlc29tZSAtIGh0dHBzOi8vZm9udGF3ZXNvbWUuY29tIExpY2Vuc2UgLSBodHRwczovL2ZvbnRhd2Vzb21lLmNvbS9saWNlbnNlL2ZyZWUgQ29weXJpZ2h0IDIwMjUgRm9udGljb25zLCBJbmMuLS0+PHBhdGggZD0iTTIwOCAwTDMzMi4xIDBjMTIuNyAwIDI0LjkgNS4xIDMzLjkgMTQuMWw2Ny45IDY3LjljOSA5IDE0LjEgMjEuMiAxNC4xIDMzLjlMNDQ4IDMzNmMwIDI2LjUtMjEuNSA0OC00OCA0OGwtMTkyIDBjLTI2LjUgMC00OC0yMS41LTQ4LTQ4bDAtMjg4YzAtMjYuNSAyMS41LTQ4IDQ4LTQ4ek00OCAxMjhsODAgMCAwIDY0LTY0IDAgMCAyNTYgMTkyIDAgMC0zMiA2NCAwIDAgNDhjMCAyNi41LTIxLjUgNDgtNDggNDhMNDggNTEyYy0yNi41IDAtNDgtMjEuNS00OC00OEwwIDE3NmMwLTI2LjUgMjEuNS00OCA0OC00OHoiLz48L3N2Zz4=);
+        background-repeat: no-repeat;
+        background-size: 14px 14px;
+        background-position: 0;
+        display: inline-block;
+        width: 14px;
+        height: 14px;
+        cursor: pointer;
+        border: none;
+        padding: 0;
+        background-color: transparent;
+    }
+
+    .features {
       font-family: monospace;
-      background-color: var(--sklearn-color-background);
-      border-radius: 1rem;
-      height: 1rem;
-      width: 1rem;
-      text-decoration: none;
-      /* unfitted */
-      color: var(--sklearn-color-unfitted-level-1);
-      border: var(--sklearn-color-unfitted-level-1) 1pt solid;
+      background-color: var(--sklearn-color-unfitted-level-0);
+      border: 1px dotted var(--sklearn-color-border-box);
+      border-radius: .20em;
+      margin-bottom: 0.5em;
+      font-size: inherit; /* Needed for jupyter */
     }
 
-    #sk-container-id-5 a.estimator_doc_link.fitted {
-      /* fitted */
-      border: var(--sklearn-color-fitted-level-1) 1pt solid;
-      color: var(--sklearn-color-fitted-level-1);
+    .features.fitted {
+      background-color: var(--sklearn-color-fitted-level-0);
     }
 
-    /* On hover */
-    #sk-container-id-5 a.estimator_doc_link:hover {
-      /* unfitted */
-      background-color: var(--sklearn-color-unfitted-level-3);
-      color: var(--sklearn-color-background);
-      text-decoration: none;
+    .features summary {
+      cursor: pointer;
+      margin-bottom: 0;
+      text-align: center;
+      padding: .25em;
     }
 
-    #sk-container-id-5 a.estimator_doc_link.fitted:hover {
-      /* fitted */
-      background-color: var(--sklearn-color-fitted-level-3);
+    .features summary .features-summary-content {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5em;
     }
-    </style><div id="sk-container-id-5" class="sk-top-container"><div class="sk-text-repr-fallback"><pre>KernelRidgeCV(alphas=array([1.00000000e-10, 3.16227766e-10, 1.00000000e-09, 3.16227766e-09,
+
+    .features details[open] > summary {
+      color: var(--sklearn-color-text);
+      background-color: var(--sklearn-color-unfitted-level-2);
+      border-radius: .20em 0 0 0;
+    }
+
+    .features.fitted details[open] > summary {
+      background-color: var(--sklearn-color-fitted-level-2);
+      border-radius: .20em 0 0 0;
+    }
+
+    .features details:hover > summary {
+      margin: 0;
+      background-color: var(--sklearn-color-unfitted-level-2);
+    }
+
+    .features.fitted details:hover > summary {
+      margin: 0;
+      background-color: var(--sklearn-color-fitted-level-2);
+    }
+
+    .features .features-container {
+      max-height: 10em;
+      overflow: auto;
+      scrollbar-width: thin;
+      padding: .25em 0.1rem;
+      background-color: var(--sklearn-color-unfitted-level-0);
+      border-radius: 0 0 .5em .5em;
+    }
+
+    .features.fitted .features-container {
+      background-color: var(--sklearn-color-fitted-level-0);
+    }
+
+    .features .image-container {
+      block-size: 1em;
+      inline-size: 1em;
+      padding: 0;
+      margin: 0%;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    .features .copy-paste-icon {
+      background-size: 1em 1em;
+      width: 1em;
+      height: 1em;
+      filter: grayscale(100%) opacity(60%);
+    }
+
+    /* The grayscale filter above also applies to the focus ring. Reset it.
+      The copy-paste buttons ring's style lives in estimator.css. */
+    .features .copy-paste-icon:focus-visible {
+      filter: none;
+    }
+
+    .features .features-container table {
+      width: 100%;
+      margin: 0.01em;
+      table-layout: inherit;
+    }
+
+    .features .features-container table tr:nth-child(odd) {
+      background-color: #fff;
+    }
+
+    .features .features-container table tr:nth-child(even) {
+      background-color: #f6f6f6;
+    }
+
+    .features .features-container table tr:hover {
+      background-color: #e0e0e0;
+    }
+
+    .features .features-container table td {
+      text-align: left;
+      padding: 0 0.5em;
+      border: 1px solid rgba(106, 105, 104, 0.232);
+      white-space: nowrap;
+      color: var(--sklearn-color-text);
+    }
+
+    .total_features {
+      display: flex;
+      justify-content: center;
+      margin-top: 0.5em;
+    }
+    </style><body><div id="sk-container-id-5" tabindex="0" role="region" aria-label="KernelRidgeCV estimator diagram" class="sk-top-container sk-global"><div class="sk-text-repr-fallback"><pre>KernelRidgeCV(alphas=array([1.00000000e-10, 3.16227766e-10, 1.00000000e-09, 3.16227766e-09,
            1.00000000e-08, 3.16227766e-08, 1.00000000e-07, 3.16227766e-07,
            1.00000000e-06, 3.16227766e-06, 1.00000000e-05, 3.16227766e-05,
            1.00000000e-04, 3.16227766e-04, 1.00000000e-03, 3.16227766e-03,
@@ -1335,17 +2754,413 @@ Fit the baseline model ``KernelRidgeCV``
            1.00000000e+04, 3.16227766e+04, 1.00000000e+05, 3.16227766e+05,
            1.00000000e+06, 3.16227766e+06, 1.00000000e+07, 3.16227766e+07,
            1.00000000e+08, 3.16227766e+08, 1.00000000e+09, 3.16227766e+09,
-           1.00000000e+10]))</pre><b>In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. <br />On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.</b></div><div class="sk-container" hidden><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><input class="sk-toggleable__control sk-hidden--visually" id="sk-estimator-id-15" type="checkbox" checked><label for="sk-estimator-id-15" class="sk-toggleable__label fitted sk-toggleable__label-arrow"><div><div>KernelRidgeCV</div></div><div><span class="sk-estimator-doc-link fitted">i<span>Fitted</span></span></div></label><div class="sk-toggleable__content fitted"><pre>KernelRidgeCV(alphas=array([1.00000000e-10, 3.16227766e-10, 1.00000000e-09, 3.16227766e-09,
-           1.00000000e-08, 3.16227766e-08, 1.00000000e-07, 3.16227766e-07,
-           1.00000000e-06, 3.16227766e-06, 1.00000000e-05, 3.16227766e-05,
-           1.00000000e-04, 3.16227766e-04, 1.00000000e-03, 3.16227766e-03,
-           1.00000000e-02, 3.16227766e-02, 1.00000000e-01, 3.16227766e-01,
-           1.00000000e+00, 3.16227766e+00, 1.00000000e+01, 3.16227766e+01,
-           1.00000000e+02, 3.16227766e+02, 1.00000000e+03, 3.16227766e+03,
-           1.00000000e+04, 3.16227766e+04, 1.00000000e+05, 3.16227766e+05,
-           1.00000000e+06, 3.16227766e+06, 1.00000000e+07, 3.16227766e+07,
-           1.00000000e+08, 3.16227766e+08, 1.00000000e+09, 3.16227766e+09,
-           1.00000000e+10]))</pre></div> </div></div></div></div>
+           1.00000000e+10]))</pre><b>In a Jupyter environment, please rerun this cell to show the HTML representation or trust the notebook. <br />On GitHub, the HTML representation is unable to render, please try loading this page with nbviewer.org.</b></div><div class="sk-container" hidden><div class="sk-item"><div class="sk-estimator fitted sk-toggleable"><details class="sk-toggleable" open><summary class="sk-toggleable__label fitted"><span class="sk-toggleable__label-content"><span class="sk-toggleable__label-name"><span>KernelRidgeCV</span></span><span><span class="sk-estimator-doc-link fitted">i<span>Fitted</span></span></span></span></summary><div class="sk-toggleable__content fitted" data-param-prefix="">
+            <div class="estimator-table">
+                <details>
+                    <summary>Parameters</summary>
+                    <table class="parameters-table">
+                      <tbody>
+                    
+            <tr class="user-set">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy alphas to clipboard"
+                     onclick="copyToClipboard('alphas',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">alphas</td>
+                <td class="value">array([1.0000...00000000e+10])</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernel to clipboard"
+                     onclick="copyToClipboard('kernel',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">kernel</td>
+                <td class="value">&#x27;linear&#x27;</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy kernel_params to clipboard"
+                     onclick="copyToClipboard('kernel_params',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">kernel_params</td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy solver to clipboard"
+                     onclick="copyToClipboard('solver',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">solver</td>
+                <td class="value">&#x27;eigenvalues&#x27;</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy solver_params to clipboard"
+                     onclick="copyToClipboard('solver_params',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">solver_params</td>
+                <td class="value">None</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy fit_intercept to clipboard"
+                     onclick="copyToClipboard('fit_intercept',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">fit_intercept</td>
+                <td class="value">False</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy cv to clipboard"
+                     onclick="copyToClipboard('cv',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">cv</td>
+                <td class="value">5</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy Y_in_cpu to clipboard"
+                     onclick="copyToClipboard('Y_in_cpu',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">Y_in_cpu</td>
+                <td class="value">False</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy force_cpu to clipboard"
+                     onclick="copyToClipboard('force_cpu',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">force_cpu</td>
+                <td class="value">False</td>
+            </tr>
+    
+
+            <tr class="default">
+                <td><button type="button" class="copy-paste-icon"
+                     aria-label="Copy warn to clipboard"
+                     onclick="copyToClipboard('warn',
+                              this.parentElement.nextElementSibling)"
+                ></button></td>
+                <td class="param">warn</td>
+                <td class="value">True</td>
+            </tr>
+    
+                      </tbody>
+                    </table>
+                </details>
+            </div>
+    
+            <div class="estimator-table">
+                <details>
+                    <summary>Fitted attributes</summary>
+                    <table class="parameters-table">
+                        <tbody>
+                            <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Value</th>
+                            </tr>
+                        
+           <tr class="default">
+               <td class="param">X_fit_</td>
+               <td class="fitted-att-type">ndarray[float32](600, 3000)</td>
+               <td>[[ 0.4 ,-0.1 , 0.69,...,-1.48,-2.87,-2.18],
+     [ 1.3 , 0.96, 0.1 ,..., 0.33, 1.67, 2.24],
+     [-0.77,-0.11,-0.75,...,-1.08, 0.06,-2.56],
+     ...,
+     [-1.39, 1.16,-0.1 ,..., 0.1 ,-0.7 , 0.45],
+     [-0.98,-0.27,-1.45,..., 0.12,-0.78,-1.92],
+     [ 2.02, 0.08, 1.1 ,...,-0.88,-1.15, 0.92]]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">best_alphas_</td>
+               <td class="fitted-att-type">ndarray[float32](50,)</td>
+               <td>[100.  ,100.  ,  0.  ,...,316.23,  0.  ,100.  ]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">cv_scores_</td>
+               <td class="fitted-att-type">ndarray[float32](50,)</td>
+               <td>[-0.89,-0.85,-0.81,...,-0.9 ,-0.8 ,-0.86]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">dtype_</td>
+               <td class="fitted-att-type">str</td>
+               <td>&#x27;float32&#x27;</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">dual_coef_</td>
+               <td class="fitted-att-type">ndarray[float32](600, 50)</td>
+               <td>[[-0.,-0.,-0.,...,-0., 0.,-0.],
+     [-0., 0.,-0.,..., 0.,-0., 0.],
+     [-0.,-0.,-0.,...,-0., 0., 0.],
+     ...,
+     [ 0., 0.,-0.,..., 0.,-0., 0.],
+     [ 0.,-0., 0.,...,-0., 0., 0.],
+     [ 0.,-0.,-0.,..., 0., 0., 0.]]</td>
+
+
+           </tr>
+    
+
+           <tr class="default">
+               <td class="param">n_features_in_</td>
+               <td class="fitted-att-type">int</td>
+               <td>3000</td>
+
+
+           </tr>
+    
+                        </tbody>
+                    </table>
+                </details>
+            </div>
+        </div></details></div></div></div></div><script>/*  Authors: The scikit-learn developers
+     SPDX-License-Identifier: BSD-3-Clause
+    */
+
+    function copyToClipboard(text, element) {
+        // Get the parameter prefix from the closest toggleable content
+        const toggleableContent = element.closest('.sk-toggleable__content');
+        const paramPrefix = toggleableContent ? toggleableContent.dataset.paramPrefix : '';
+        const fullParamName = paramPrefix ? `${paramPrefix}${text}` : text;
+
+        const originalStyle = element.style;
+        const computedStyle = window.getComputedStyle(element);
+        const originalWidth = computedStyle.width;
+        const originalHTML = element.innerHTML.replace('Copied!', '');
+
+        navigator.clipboard.writeText(fullParamName)
+            .then(() => {
+                element.style.width = originalWidth;
+                element.style.color = 'green';
+                element.innerHTML = "Copied!";
+
+                setTimeout(() => {
+                    element.innerHTML = originalHTML;
+                    element.style = originalStyle;
+                }, 2000);
+            })
+            .catch(err => {
+                console.error('Failed to copy:', err);
+                element.style.color = 'red';
+                element.innerHTML = "Failed!";
+                setTimeout(() => {
+                    element.innerHTML = originalHTML;
+                    element.style = originalStyle;
+                }, 2000);
+            });
+        return false;
+    }
+
+    document.querySelectorAll('.copy-paste-icon').forEach(function(element) {
+        const toggleableContent = element.closest('.sk-toggleable__content');
+        const paramPrefix = toggleableContent ? toggleableContent.dataset.paramPrefix : '';
+
+        const parent = element.parentElement;
+        if (!parent || !parent.nextElementSibling) {
+            console.warn('Expected copy-paste icon is missing from the DOM structure');
+            return;
+        }
+
+        const paramName = element.parentElement.nextElementSibling
+            .textContent.trim().split(' ')[0];
+        const fullParamName = paramPrefix ? `${paramPrefix}${paramName}` : paramName;
+
+        element.setAttribute('title', fullParamName);
+    });
+
+    /**
+     * Copy the list of feature names formatted as a Python list.
+     *
+     * @param {HTMLElement} element - The copy button inside a `.features` block; its siblings
+     *   contain a `details` element and a table containing feature named.
+     * @returns {boolean} Always returns `false` so callers can prevent the default click behavior.
+     */
+    function copyFeatureNamesToClipboard(element) {
+        var detailsElem = element.closest('.features').querySelector('details');
+        var wasOpen = detailsElem.open;
+        detailsElem.open = true;
+        var content = element.closest('.features').querySelector('tbody')
+                      .innerText.trim();
+        if (!wasOpen) detailsElem.open = false;
+        const rows = content.split('\n').map(row => `    "${row}"`);
+        const formattedText = `[\n${rows.join(',\n')},\n]`;
+        const originalHTML = element.innerHTML.replace('✔', '');
+        const originalStyle = element.style;
+        const copyMark = document.createElement('span');
+        copyMark.innerHTML = '✔';
+        copyMark.style.color = 'blue';
+        copyMark.style.fontSize = '1em';
+
+        navigator.clipboard.writeText(formattedText)
+            .then(() => {
+                /* Hide only the icon image: display none would remove the
+                 * focused button and drop keyboard focus to the page body. */
+                element.style.backgroundImage = 'none';
+                element.appendChild(copyMark);
+
+                setTimeout(() => {
+                    copyMark.remove();
+                    element.innerHTML = originalHTML;
+                    element.style.backgroundImage = '';
+                    element.style = originalStyle;
+                }, 1000);
+            })
+            .catch(err => {
+                console.error('Failed to copy:', err);
+                element.style.color = 'orange';
+                element.innerHTML = "Failed!";
+                setTimeout(() => {
+                    element.innerHTML = originalHTML;
+                    element.style = originalStyle;
+                }, 1000);
+            });
+        return false;
+    }
+
+    /* Prevent keys pressed inside a diagram from triggering notebook actions
+     * (entering edit mode, moving the cell selection, scrolling the notebook).
+     * The listener is on `window` in the capture phase because the notebook
+     * processes its shortcuts on the document during capture, before any
+     * listener attached inside the page body would run.
+     */
+    if (!window.skEstimatorKeydownGuard) {
+        window.skEstimatorKeydownGuard = true;
+        window.addEventListener('keydown', function(event) {
+            const container = event.target instanceof Element
+                ? event.target.closest('.sk-top-container') : null;
+            if (container === null) {
+                return;
+            }
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.stopPropagation();
+                /* Space only has a native action on summaries and buttons.
+                 * Anywhere else its default is to scroll the notebook, which
+                 * moves the focused element out of view. */
+                if (event.key === ' ' && !event.target.matches('summary, button')) {
+                    event.preventDefault();
+                }
+            } else if (event.key === 'Escape') {
+                /* Step back out to the diagram itself, so the keyboard position
+                 * stays inside it instead of dropping to the page body. */
+                event.target.blur();
+                container.focus();
+                event.stopPropagation();
+            }
+        }, true);
+    }
+
+    /**
+     * Adapted from Skrub
+     * https://github.com/skrub-data/skrub/blob/403466d1d5d4dc76a7ef569b3f8228db59a31dc3/skrub/_reporting/_data/templates/report.js#L789
+     * @returns "light" or "dark"
+     */
+    function detectTheme(element) {
+        const body = document.querySelector('body');
+
+        // Check VSCode theme
+        const themeKindAttr = body.getAttribute('data-vscode-theme-kind');
+        const themeNameAttr = body.getAttribute('data-vscode-theme-name');
+
+        if (themeKindAttr && themeNameAttr) {
+            const themeKind = themeKindAttr.toLowerCase();
+            const themeName = themeNameAttr.toLowerCase();
+
+            if (themeKind.includes("dark") || themeName.includes("dark")) {
+                return "dark";
+            }
+            if (themeKind.includes("light") || themeName.includes("light")) {
+                return "light";
+            }
+        }
+
+        // Check Jupyter theme
+        if (body.getAttribute('data-jp-theme-light') === 'false') {
+            return 'dark';
+        } else if (body.getAttribute('data-jp-theme-light') === 'true') {
+            return 'light';
+        }
+
+        // Guess based on a parent element's color
+        const color = window.getComputedStyle(element.parentNode, null).getPropertyValue('color');
+        const match = color.match(/^rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)\s*$/i);
+        if (match) {
+            const [r, g, b] = [
+                parseFloat(match[1]),
+                parseFloat(match[2]),
+                parseFloat(match[3])
+            ];
+
+            // https://en.wikipedia.org/wiki/HSL_and_HSV#Lightness
+            const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+
+            if (luma > 180) {
+                // If the text is very bright we have a dark theme
+                return 'dark';
+            }
+            if (luma < 75) {
+                // If the text is very dark we have a light theme
+                return 'light';
+            }
+            // Otherwise fall back to the next heuristic.
+        }
+
+        // Fallback to system preference
+        return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+
+    function forceTheme(elementId) {
+        const estimatorElement = document.querySelector(`#${elementId}`);
+        if (estimatorElement === null) {
+            console.error(`Element with id ${elementId} not found.`);
+        } else {
+            const theme = detectTheme(estimatorElement);
+            estimatorElement.classList.add(theme);
+        }
+    }
+
+    forceTheme('sk-container-id-5');</script></body>
     </div>
     <br />
     <br />
@@ -1401,7 +3216,7 @@ Plot histograms
 
 .. rst-class:: sphx-glr-timing
 
-   **Total running time of the script:** (2 minutes 5.183 seconds)
+   **Total running time of the script:** (1 minutes 35.704 seconds)
 
 
 .. _sphx_glr_download__auto_examples_multiple_kernel_ridge_plot_mkr_1_sklearn_api.py:
