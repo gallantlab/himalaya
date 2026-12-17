@@ -135,3 +135,6 @@ def test_solve_ridge_svd_scalar_alpha(backend, many_targets):
     alpha_vec = backend.full_like(Y, fill_value=1.5, shape=Y.shape[1])
     w_vec = solver(X, Y, alpha=alpha_vec, n_targets_batch=7, warn=False)
     assert_array_almost_equal(w_scalar, w_vec)
+
+    with pytest.raises(ValueError, match="Unknown method"):
+        solver(X, Y, alpha=1.5, method="invalid", warn=False)

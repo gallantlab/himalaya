@@ -234,8 +234,14 @@ class KernelRidge(_BaseKernelRidge):
             self.solver_ = self.solver
 
         # ------------------ call the solver
+        extra_params = {}
+        if (self.kernel == "sigmoid" and self.solver_ == "eigenvalues"
+                and (self.solver_params is None
+                     or "negative_eigenvalues" not in self.solver_params)):
+            extra_params["negative_eigenvalues"] = "nan"
         tmp = self._call_solver(K=K, Y=y, alpha=self.alpha,
-                                fit_intercept=self.fit_intercept)
+                                fit_intercept=self.fit_intercept,
+                                **extra_params)
         if self.fit_intercept:
             self.dual_coef_, self.intercept_ = tmp
         else:

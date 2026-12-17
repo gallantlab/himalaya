@@ -78,19 +78,14 @@ def solve_ridge_svd(X, Y, alpha=1., method="svd", fit_intercept=False,
     else:
         raise ValueError("Unknown method=%r." % (method, ))
 
-    inverse = eigenvalues[:, None] / (alpha[None] + eigenvalues[:, None] ** 2)
-
+    too_small_alpha = None
     # negative eigenvalues can emerge from incorrect kernels, or from float32
     if eigenvalues[0] < 0:
         if negative_eigenvalues == "nan":
-            if alpha < -eigenvalues[0] * 2:
-                return backend.ones_like(Y) * backend.asarray(
-                    backend.nan, dtype=Y.dtype)
-            else:
-                pass
+            too_small_alpha = alpha < -eigenvalues[0] * 2
 
         elif negative_eigenvalues == "zeros":
-            eigenvalues[eigenvalues < 0] = 0
+            eigenvalues = backend.clip(eigenvalues, 0, None)
 
         elif negative_eigenvalues == "error":
             raise RuntimeError(
@@ -100,6 +95,11 @@ def solve_ridge_svd(X, Y, alpha=1., method="svd", fit_intercept=False,
         else:
             raise ValueError("Unknown negative_eigenvalues=%r." %
                              (negative_eigenvalues, ))
+
+    inverse = eigenvalues[:, None] / (alpha[None] + eigenvalues[:, None] ** 2)
+    if too_small_alpha is not None and backend.any(too_small_alpha):
+        inverse[:, too_small_alpha] = backend.asarray_like(
+            backend.nan, inverse)
 
     n_samples, n_features = X.shape
     n_samples, n_targets = Y.shape
