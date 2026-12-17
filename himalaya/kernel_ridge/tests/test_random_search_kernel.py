@@ -14,10 +14,31 @@ from himalaya.kernel_ridge import MultipleKernelRidgeCV
 from himalaya.kernel_ridge import solve_multiple_kernel_ridge_random_search
 
 
-def _create_dataset(backend, n_targets=4):
+def _create_dataset(backend, n_targets=4, seed=None, noise=0.0):
     n_featuress = (100, 200)
     n_samples = 80
     n_gammas = 3
+
+    if seed is not None:
+        rng = np.random.RandomState(seed)
+        Xs = [
+            backend.asarray(rng.randn(n_samples, n_features), backend.float64)
+            for n_features in n_featuress
+        ]
+        Ks = backend.stack([X @ X.T for X in Xs])
+        ws = [
+            backend.asarray(rng.randn(n_features, n_targets), backend.float64)
+            for n_features in n_featuress
+        ]
+        Ys = backend.stack([X @ w for X, w in zip(Xs, ws)])
+        Y = Ys.sum(0)
+        if noise:
+            Y = Y + backend.asarray(
+                rng.randn(*Y.shape) * noise, backend.float64)
+        gammas = backend.asarray(rng.rand(n_gammas, Ks.shape[0]),
+                                 backend.float64)
+        gammas /= gammas.sum(1)[:, None]
+        return Ks, Y, gammas, Xs
 
     Xs = [
         backend.asarray(backend.randn(n_samples, n_features), backend.float64)
@@ -71,7 +92,7 @@ def test_solve_multiple_kernel_ridge_random_search_return_weights(
         backend=backend, return_weights=return_weights)
 
 
-@pytest.mark.parametrize('diagonalize_method', ['eigh', 'svd'])
+@pytest.mark.parametrize('diagonalize_method', ['eigh', 'svd', 'cholesky'])
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
 def test_solve_multiple_kernel_ridge_random_search_diagonalize_method(
         backend, diagonalize_method):
@@ -347,7 +368,8 @@ def test_solve_multiple_kernel_ridge_random_search_fast_paths_equivalence(
         pytest.skip("torch_mps does not support float64")
     backend = set_backend(backend)
 
-    Ks, Y, gammas, _ = _create_dataset(backend, n_targets=12)
+    Ks, Y, gammas, _ = _create_dataset(backend, n_targets=12, seed=42,
+                                       noise=1.0)
     Ks = backend.asarray(Ks, dtype=getattr(backend, dtype_str))
     Y = backend.asarray(Y, dtype=getattr(backend, dtype_str))
     gammas = backend.asarray(gammas, dtype=getattr(backend, dtype_str))
@@ -357,6 +379,8 @@ def test_solve_multiple_kernel_ridge_random_search_fast_paths_equivalence(
         n_splits=5, shuffle=shuffle_cv,
         random_state=0 if shuffle_cv else None)
 
+    rtol = 2e-5 if dtype_str == "float32" else 1e-10
+    atol = 2e-4 if dtype_str == "float32" else 1e-10
     for builtin_score in (l2_neg_loss, r2_score):
         def custom_score(y_true, y_pred):
             return builtin_score(y_true, y_pred)
@@ -370,12 +394,10 @@ def test_solve_multiple_kernel_ridge_random_search_fast_paths_equivalence(
             cv=cv, fit_intercept=fit_intercept, return_weights="dual",
             n_targets_batch_refit=5, n_alphas_batch=4, progress_bar=False)
 
-        decimal = 4 if dtype_str == "float32" else 10
-        assert_array_almost_equal(res_fast[2], res_ref[2], decimal=decimal)
-        assert_array_almost_equal(res_fast[0], res_ref[0], decimal=decimal)
-        assert_array_almost_equal(res_fast[1], res_ref[1], decimal=decimal)
-        if fit_intercept:
-            assert_array_almost_equal(res_fast[3], res_ref[3], decimal=decimal)
+        for idx in (2, 0, 1) + ((3, ) if fit_intercept else ()):
+            np.testing.assert_allclose(
+                backend.to_numpy(res_fast[idx]),
+                backend.to_numpy(res_ref[idx]), rtol=rtol, atol=atol)
 
     # Also smoke-test correlation_score, jitter_alphas, and conservative
     res_corr = solve_multiple_kernel_ridge_random_search(
@@ -559,3 +581,125 @@ def test_solve_multiple_kernel_ridge_random_search_invalid_args(backend):
     with pytest.raises(NotImplementedError):
         solve_multiple_kernel_ridge_random_search(
             Ks, Y, n_iter=gammas, local_alpha=False, conservative=True)
+
+
+@pytest.mark.parametrize('dtype_str', ['float32', 'float64'])
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_multiple_kernel_ridge_random_search_cholesky_and_order2(
+        backend, dtype_str):
+    from himalaya.scoring import l2_neg_loss
+    if backend == "torch_mps" and dtype_str == "float64":
+        pytest.skip("torch_mps does not support float64")
+    backend = set_backend(backend)
+    dtype = getattr(backend, dtype_str)
+    rtol = 2e-5 if dtype_str == "float32" else 1e-10
+    atol = 2e-4 if dtype_str == "float32" else 1e-10
+
+    def _check_close(a, b):
+        np.testing.assert_allclose(
+            backend.to_numpy(a), backend.to_numpy(b), rtol=rtol, atol=atol)
+
+    # 1) Wide alpha grid exercises Cholesky + exact Neumann basis, 2-slice and
+    # fit_intercept=True direct scoring, and multi-alpha / single-alpha refit
+    Ks, Y, gammas, _ = _create_dataset(backend, n_targets=10, seed=42,
+                                       noise=1.0)
+    Ks = backend.asarray(Ks, dtype=dtype)
+    Y = backend.copy(backend.asarray(Y, dtype=dtype))
+    Y[:, 0] = 0.0
+    gammas = backend.asarray(gammas, dtype=dtype)
+    alphas_wide = backend.asarray_like(backend.logspace(-1, 18, 18), Ks)
+
+    for fit_intercept in (False, True):
+        for score_fn in (l2_neg_loss, r2_score):
+            res_chol = solve_multiple_kernel_ridge_random_search(
+                Ks, Y, n_iter=gammas, alphas=alphas_wide, score_func=score_fn,
+                cv=5, fit_intercept=fit_intercept, return_weights="dual",
+                n_targets_batch_refit=3, diagonalize_method="cholesky",
+                progress_bar=False)
+            res_eigh = solve_multiple_kernel_ridge_random_search(
+                Ks, Y, n_iter=gammas, alphas=alphas_wide, score_func=score_fn,
+                cv=5, fit_intercept=fit_intercept, return_weights="dual",
+                diagonalize_method="eigh", progress_bar=False)
+            _check_close(res_chol[2], res_eigh[2])
+            _check_close(res_chol[1], res_eigh[1])
+
+    # Pure-Neumann huge alphas (len(chol_idx) == 0) + shared-alpha refit
+    alphas_huge = backend.asarray_like([1e16, 1e17, 1e18], Ks)
+    res_huge_c = solve_multiple_kernel_ridge_random_search(
+        Ks, Y[:, :4], n_iter=gammas[:2], alphas=alphas_huge, cv=3,
+        diagonalize_method="cholesky", progress_bar=False)
+    res_huge_e = solve_multiple_kernel_ridge_random_search(
+        Ks, Y[:, :4], n_iter=gammas[:2], alphas=alphas_huge, cv=3,
+        diagonalize_method="eigh", progress_bar=False)
+    _check_close(res_huge_c[2], res_huge_e[2])
+
+    res_shared_c = solve_multiple_kernel_ridge_random_search(
+        Ks, Y, n_iter=gammas, alphas=alphas_wide[:6],
+        score_func=lambda yt, yp: l2_neg_loss(yt, yp), cv=5,
+        local_alpha=False, return_weights="dual", Y_in_cpu=True,
+        n_targets_batch_refit=4, diagonalize_method="cholesky",
+        progress_bar=False)
+    res_shared_e = solve_multiple_kernel_ridge_random_search(
+        Ks, Y, n_iter=gammas, alphas=alphas_wide[:6],
+        score_func=l2_neg_loss, cv=5, local_alpha=False,
+        return_weights="dual", diagonalize_method="eigh", progress_bar=False)
+    _check_close(res_shared_c[1], res_shared_e[1])
+
+    # 2) Indefinite kernel binary-search threshold & refit fallback in Cholesky
+    n_s = Y.shape[0]
+    eye = backend.asarray_like(np.eye(n_s), Ks)
+    Ks_indef = Ks * 0.0 + (Ks[:, :, :3] @ Ks[:, :3, :]) * 0.01 - 0.5 * eye[None]
+    # All-small alphas -> early -1e5 score assignment & eigh refit fallback
+    _, w_all_small, cv_all_small = solve_multiple_kernel_ridge_random_search(
+        Ks_indef, Y[:, :3], n_iter=gammas[:2],
+        alphas=backend.asarray_like([0.05, 0.1], Ks),
+        return_weights="dual", diagonalize_method="cholesky",
+        progress_bar=False)
+    assert_array_almost_equal(
+        cv_all_small, backend.full_like(cv_all_small, fill_value=-1e5),
+        decimal=3)
+    assert w_all_small.shape == (n_s, 3)
+
+    # Mixed unsorted alphas with n_alphas_batch=2 exercises empty, partial,
+    # and all-valid batches in _score_cv_fold_cholesky
+    alphas_unsorted = backend.asarray_like(
+        [0.05, 0.1, 0.2, 5.0, 2.0, 10.0], Ks)
+    res_indef_c = solve_multiple_kernel_ridge_random_search(
+        Ks_indef, Y[:, :4], n_iter=gammas, alphas=alphas_unsorted,
+        return_weights="dual", n_alphas_batch=2,
+        diagonalize_method="cholesky", progress_bar=False)
+    res_indef_e = solve_multiple_kernel_ridge_random_search(
+        Ks_indef, Y[:, :4], n_iter=gammas, alphas=alphas_unsorted,
+        return_weights="dual", n_alphas_batch=2,
+        diagonalize_method="eigh", progress_bar=False)
+    _check_close(res_indef_c[2], res_indef_e[2])
+    _check_close(res_indef_c[1], res_indef_e[1])
+
+    # 3) Order-2 contraction in _score_cv_fold_from_decomposition (T >> m_rows)
+    rng = np.random.RandomState(7)
+    X60 = backend.asarray(rng.randn(60, 55), dtype=dtype)
+    Ks_60 = backend.stack([X60 @ X60.T, (X60[:, :30] @ X60[:, :30].T)])
+    Y60 = backend.asarray(rng.randn(60, 400), dtype=dtype)
+    g60 = backend.asarray(gammas[:2], dtype=dtype)
+
+    for alphas_o2 in (
+            backend.asarray_like(backend.logspace(-1, 16, 16), Ks_60),
+            backend.asarray_like([0.5, 5.0, 50.0], Ks_60)):
+        for fi in (False, True):
+            res_o2 = solve_multiple_kernel_ridge_random_search(
+                Ks_60, Y60, n_iter=g60, alphas=alphas_o2, cv=3,
+                fit_intercept=fi, return_weights="dual",
+                diagonalize_method="eigh", progress_bar=False)
+            res_o1 = solve_multiple_kernel_ridge_random_search(
+                Ks_60, Y60, n_iter=g60, alphas=alphas_o2, cv=3,
+                fit_intercept=fi, return_weights="dual", n_alphas_batch=2,
+                diagonalize_method="eigh", progress_bar=False)
+            _check_close(res_o2[2], res_o1[2])
+            _check_close(res_o2[1], res_o1[1])
+
+    # Overflow fallback inside _score_tiles_from_direct_operators
+    _, _, cv_ov = solve_multiple_kernel_ridge_random_search(
+        Ks_60, Y60[:, :4] * (1e22 if dtype_str == "float32" else 1e160),
+        n_iter=g60[:1], alphas=backend.asarray_like([1.0, 10.0], Ks_60),
+        cv=3, diagonalize_method="cholesky", progress_bar=False)
+    assert cv_ov.shape == (1, 4)

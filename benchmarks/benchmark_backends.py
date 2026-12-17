@@ -915,6 +915,15 @@ def format_backend_markdown_table(results):
     return _render_gfm_table(headers, alignments, rows)
 
 
+def _format_failure_status(record):
+    err = str(record.get("error", "")).lower()
+    if "out of memory" in err:
+        if "cuda" in err or record.get("backend") in ("torch_cuda", "cupy"):
+            return "CUDA OOM"
+        return "OOM"
+    return "ERROR"
+
+
 def format_comparison_markdown_table(
     base_payload, new_payload, base_label="Baseline", new_label="Current",
     cross_diffs=None,
@@ -923,7 +932,6 @@ def format_comparison_markdown_table(
     base_map = {
         (r["model"], r["backend"]): r
         for r in base_payload.get("results", [])
-        if r.get("status") == "ok"
     }
     new_results = new_payload.get("results", [])
 
@@ -947,7 +955,33 @@ def format_comparison_markdown_table(
     for r_new in new_results:
         key = (r_new.get("model"), r_new.get("backend"))
         r_base = base_map.get(key)
-        if r_new.get("status") != "ok" or r_base is None:
+        if r_base is None:
+            continue
+
+        base_ok = r_base.get("status") == "ok"
+        new_ok = r_new.get("status") == "ok"
+        if not base_ok or not new_ok:
+            bf_str = (f"{r_base['fit_time_mean']:.4f}s"
+                      if base_ok else _format_failure_status(r_base))
+            nf_str = (f"**{r_new['fit_time_mean']:.4f}s**"
+                      if new_ok else _format_failure_status(r_new))
+            bp_str = (f"{r_base['predict_time_mean']:.4f}s"
+                      if base_ok else "—")
+            np_str = (f"{r_new['predict_time_mean']:.4f}s"
+                      if new_ok else "—")
+            row = [
+                f"`{key[0]}`",
+                f"`{key[1]}`",
+                bf_str,
+                nf_str,
+                "—",
+                bp_str,
+                np_str,
+                "—",
+            ]
+            if has_diffs:
+                row.extend(["—", "—"])
+            rows.append(row)
             continue
 
         bf = r_base["fit_time_mean"]
@@ -1283,9 +1317,10 @@ def main():
     )
     parser.add_argument(
         "--diagonalize_method", type=str, default="eigh",
-        choices=["eigh", "svd"],
-        help="Method for kernel matrix diagonalization in KernelRidgeCV / "
-        "MultipleKernelRidgeCV. Default: eigh.",
+        choices=["eigh", "svd", "cholesky"],
+        help="Method for kernel matrix diagonalization/factorization in "
+        "KernelRidgeCV / MultipleKernelRidgeCV. Default: eigh (auto-uses "
+        "cholesky on CUDA GPUs).",
     )
     parser.add_argument(
         "--compare_ref", type=str, default=None,
