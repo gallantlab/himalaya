@@ -534,9 +534,10 @@ def test_solve_weighted_kernel_ridge_eigenvalues_single_kernel_and_extremes(
     assert_array_almost_equal(w_zero, Y_np / 2.0, decimal=5)
 
 
+@pytest.mark.parametrize('method', ['eigh', 'svd'])
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
 def test_solve_weighted_kernel_ridge_eigenvalues_negative_ev_and_errors(
-        backend):
+        backend, method):
     from himalaya.kernel_ridge import solve_weighted_kernel_ridge_eigenvalues
 
     backend = set_backend(backend)
@@ -555,39 +556,209 @@ def test_solve_weighted_kernel_ridge_eigenvalues_negative_ev_and_errors(
 
     with pytest.raises(RuntimeError, match="Negative eigenvalues"):
         solve_weighted_kernel_ridge_eigenvalues(
-            Ks, Y, deltas, alpha=1.0, negative_eigenvalues="error")
+            Ks, Y, deltas, alpha=1.0, method=method,
+            negative_eigenvalues="error")
 
     w_zeros = solve_weighted_kernel_ridge_eigenvalues(
-        Ks, Y, deltas, alpha=1.0, negative_eigenvalues="zeros")
+        Ks, Y, deltas, alpha=1.0, method=method, negative_eigenvalues="zeros")
+    w_zeros_eigh = solve_weighted_kernel_ridge_eigenvalues(
+        Ks, Y, deltas, alpha=1.0, method="eigh", negative_eigenvalues="zeros")
     assert np.isfinite(backend.to_numpy(w_zeros)).all()
+    assert_array_almost_equal(w_zeros, w_zeros_eigh, decimal=5)
 
     # With negative_eigenvalues="nan", small alpha produces NaN for indefinite
     # targets (0, 1) while PSD target (2) stays finite.
     alpha_vec = backend.asarray([0.1, 1000.0, 0.1], dtype=backend.float64)
     w_nan = backend.to_numpy(solve_weighted_kernel_ridge_eigenvalues(
-        Ks, Y, deltas, alpha=alpha_vec, negative_eigenvalues="nan"))
+        Ks, Y, deltas, alpha=alpha_vec, method=method,
+        negative_eigenvalues="nan"))
+    w_nan_eigh = backend.to_numpy(solve_weighted_kernel_ridge_eigenvalues(
+        Ks, Y, deltas, alpha=alpha_vec, method="eigh",
+        negative_eigenvalues="nan"))
     assert np.isnan(w_nan[:, 0]).all()
     assert np.isfinite(w_nan[:, 1]).all()
     assert np.isfinite(w_nan[:, 2]).all()
+    assert_array_almost_equal(w_nan[:, 1:], w_nan_eigh[:, 1:], decimal=5)
+
+    # Degenerate symmetric indefinite kernel with tied +sigma and -sigma
+    # singular values (eigenvalues 3, 2, 1, -2 -> singular values 3, 2, 2, 1).
+    K_deg_np = np.array([
+        [3.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 2.0],
+        [0.0, 0.0, 2.0, 0.0],
+    ])
+    Q_orth, _ = np.linalg.qr(rng.randn(4, 4))
+    K_deg_np = Q_orth @ K_deg_np @ Q_orth.T
+    K_deg_np = 0.5 * (K_deg_np + K_deg_np.T)
+    Ks_deg = backend.asarray(K_deg_np[None], dtype=backend.float64)
+    Y_deg = backend.asarray(rng.randn(4, 2), dtype=backend.float64)
+    d_deg = backend.asarray(np.zeros((1, 2)), dtype=backend.float64)
+
+    with pytest.raises(RuntimeError, match="Negative eigenvalues"):
+        solve_weighted_kernel_ridge_eigenvalues(
+            Ks_deg, Y_deg, d_deg, alpha=1.0, method=method,
+            negative_eigenvalues="error")
+
+    w_deg = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_deg, Y_deg, d_deg, alpha=1.0, method=method,
+        negative_eigenvalues="zeros")
+    w_deg_eigh = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_deg, Y_deg, d_deg, alpha=1.0, method="eigh",
+        negative_eigenvalues="zeros")
+    assert_array_almost_equal(w_deg, w_deg_eigh, decimal=5)
 
     # Parameter validation errors
-    with pytest.raises(ValueError, match="Unknown method"):
-        solve_weighted_kernel_ridge_eigenvalues(Ks, Y, deltas, method="wrong")
-    with pytest.raises(ValueError, match="Unknown negative_eigenvalues"):
-        solve_weighted_kernel_ridge_eigenvalues(
-            Ks, Y, deltas, negative_eigenvalues="wrong")
-    with pytest.raises(ValueError, match="Inconsistent number of kernels"):
-        solve_weighted_kernel_ridge_eigenvalues(
-            Ks, Y, backend.zeros_like(Ks, shape=(3, n_targets)))
-    with pytest.raises(ValueError, match="Inconsistent number of targets"):
-        solve_weighted_kernel_ridge_eigenvalues(
-            Ks, Y, backend.zeros_like(Ks, shape=(2, n_targets + 1)))
-    with pytest.raises(ValueError, match="Inconsistent number of targets"):
-        solve_weighted_kernel_ridge_eigenvalues(
-            Ks, Y, deltas, alpha=backend.ones_like(Y, shape=(n_targets + 1, )))
-    with pytest.raises(ValueError, match="n_targets_batch must be > 0"):
-        solve_weighted_kernel_ridge_eigenvalues(
-            Ks, Y, deltas, n_targets_batch=0)
-    with pytest.raises(ValueError, match="deltas_tol must be >= 0"):
-        solve_weighted_kernel_ridge_eigenvalues(
-            Ks, Y, deltas, deltas_tol=-1.0)
+    if method == "eigh":
+        with pytest.raises(ValueError, match="Unknown method"):
+            solve_weighted_kernel_ridge_eigenvalues(
+                Ks, Y, deltas, method="wrong")
+        with pytest.raises(ValueError, match="Unknown negative_eigenvalues"):
+            solve_weighted_kernel_ridge_eigenvalues(
+                Ks, Y, deltas, negative_eigenvalues="wrong")
+        with pytest.raises(ValueError, match="Inconsistent number of kernels"):
+            solve_weighted_kernel_ridge_eigenvalues(
+                Ks, Y, backend.zeros_like(Ks, shape=(3, n_targets)))
+        with pytest.raises(ValueError, match="Inconsistent number of targets"):
+            solve_weighted_kernel_ridge_eigenvalues(
+                Ks, Y, backend.zeros_like(Ks, shape=(2, n_targets + 1)))
+        with pytest.raises(ValueError, match="Inconsistent number of targets"):
+            solve_weighted_kernel_ridge_eigenvalues(
+                Ks, Y, deltas,
+                alpha=backend.ones_like(Y, shape=(n_targets + 1, )))
+        with pytest.raises(ValueError, match="n_targets_batch must be > 0"):
+            solve_weighted_kernel_ridge_eigenvalues(
+                Ks, Y, deltas, n_targets_batch=0)
+        with pytest.raises(ValueError, match="deltas_tol must be >= 0"):
+            solve_weighted_kernel_ridge_eigenvalues(
+                Ks, Y, deltas, deltas_tol=-1.0)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_weighted_kernel_ridge_eigenvalues_review_regressions(backend):
+    from himalaya.kernel_ridge import (
+        solve_weighted_kernel_ridge_conjugate_gradient,
+        solve_weighted_kernel_ridge_eigenvalues,
+    )
+
+    backend = set_backend(backend)
+    rng = np.random.RandomState(19)
+    n_samples, n_targets = 16, 4
+    X0_np = rng.randn(n_samples, 6) + 1.5
+    X1_np = rng.randn(n_samples, 6) - 0.8
+    Ks_64_np = np.stack([X0_np @ X0_np.T, X1_np @ X1_np.T])
+    Y_64_np = rng.randn(n_samples, n_targets) + 3.2
+
+    # 1. float32 kernels/targets with float64 numpy alpha array (torch matmul
+    #    dtype-mismatch regression).
+    Ks_32 = backend.asarray(Ks_64_np, dtype=backend.float32)
+    Y_32 = backend.asarray(Y_64_np, dtype=backend.float32)
+    deltas_finite_np = rng.randn(2, n_targets).astype(np.float32)
+    deltas_32 = backend.asarray(deltas_finite_np, dtype=backend.float32)
+    alpha_64_np = np.logspace(-1, 2, n_targets)  # float64 numpy array
+
+    w_32, i_32 = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_32, Y_32, deltas_32, alpha=alpha_64_np, fit_intercept=True)
+    w_cg, i_cg = solve_weighted_kernel_ridge_conjugate_gradient(
+        Ks_32, Y_32, deltas_32, alpha=alpha_64_np, fit_intercept=True,
+        max_iter=3000, tol=1e-6)
+    assert_array_almost_equal(w_32, w_cg, decimal=3)
+    assert_array_almost_equal(i_32, i_cg, decimal=2)
+    Ks_rows_32 = Ks_64_np.astype(np.float32).mean(1)
+    i_direct_32 = (
+        Y_64_np.astype(np.float32).mean(0)
+        - ((Ks_rows_32 @ backend.to_numpy(w_32))
+           * np.exp(deltas_finite_np)).sum(0)
+    )
+    assert_array_almost_equal(i_32, i_direct_32, decimal=4)
+
+    # 2. Non-finite deltas: +inf, -inf, and NaN with fit_intercept=True.
+    #    Target 0: [+inf, 0] -> infinite weight on Ks[0] only (NOT Y / alpha).
+    #    Target 1: [0, +inf] -> infinite weight on Ks[1] only.
+    #    Target 2: [-inf, -inf] -> zero kernel weight -> (Y - Y_mean) / alpha.
+    #    Target 3: [NaN, 0] -> propagates NaN to target 3 only.
+    deltas_nonfinite = backend.asarray(
+        np.array([
+            [np.inf, 0.0, -np.inf, np.nan],
+            [0.0, np.inf, -np.inf, 0.0],
+        ], dtype=np.float32),
+        dtype=backend.float32,
+    )
+    alpha_val = 2.0
+    w_nf, i_nf = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_32, Y_32, deltas_nonfinite, alpha=alpha_val, fit_intercept=True)
+    w_nf_np = backend.to_numpy(w_nf)
+    i_nf_np = backend.to_numpy(i_nf)
+
+    assert np.isfinite(w_nf_np[:, :3]).all()
+    assert np.isfinite(i_nf_np[:3]).all()
+    assert np.isnan(w_nf_np[:, 3]).all()
+    assert np.isnan(i_nf_np[3])
+
+    # Analytical ridgeless limit reference in float64 for targets 0 and 1
+    from sklearn.preprocessing import KernelCenterer
+    Y_mean_64 = Y_64_np.mean(0)
+    Y_cent_64 = Y_64_np - Y_mean_64
+    for col, k_idx in [(0, 0), (1, 1)]:
+        kc = KernelCenterer()
+        K_c = kc.fit_transform(Ks_64_np[k_idx])
+        ev, V = np.linalg.eigh(K_c)
+        zero_ev = np.abs(ev) <= n_samples * np.finfo(np.float64).eps * ev[-1]
+        inv_lim = np.where(zero_ev, 1.0 / alpha_val, 0.0)
+        pinv_lim = np.where(zero_ev, 0.0, 1.0 / np.where(zero_ev, 1.0, ev))
+        uty = V.T @ Y_cent_64[:, col]
+        w_ref = V @ (inv_lim * uty)
+        i_ref = Y_mean_64[col] - kc.K_fit_rows_ @ (V @ (pinv_lim * uty))
+        assert_array_almost_equal(w_nf_np[:, col], w_ref, decimal=3)
+        assert_array_almost_equal(i_nf_np[col], i_ref, decimal=3)
+        # Confirm +inf delta did NOT collapse to the zero-kernel Y / alpha case
+        assert not np.allclose(
+            w_nf_np[:, col], Y_cent_64[:, col] / alpha_val, atol=1e-2)
+
+    # Target 2 (-inf): zero kernel weight
+    assert_array_almost_equal(
+        w_nf_np[:, 2], Y_cent_64[:, 2] / alpha_val, decimal=4)
+    assert_array_almost_equal(i_nf_np[2], Y_mean_64[2], decimal=4)
+
+    # 3. Overflowing float32 deltas (deltas = 100) with fit_intercept=True,
+    #    both single-group (n_groups == 1) and multi-group (n_groups > 1).
+    deltas_ovf_1 = backend.asarray(
+        np.full((2, n_targets), 100.0, dtype=np.float32))
+    w_ovf1, i_ovf1 = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_32, Y_32, deltas_ovf_1, alpha=alpha_val, fit_intercept=True)
+    assert np.isfinite(backend.to_numpy(w_ovf1)).all()
+    assert np.isfinite(backend.to_numpy(i_ovf1)).all()
+
+    deltas_ovf_multi = backend.asarray(
+        np.array([
+            [100.0, 0.0, 0.5, 100.0],
+            [0.0, 100.0, -0.3, 0.0],
+        ], dtype=np.float32))
+    for batch_sz in (None, 2):
+        w_ovfm, i_ovfm = solve_weighted_kernel_ridge_eigenvalues(
+            Ks_32, Y_32, deltas_ovf_multi, alpha=alpha_val,
+            fit_intercept=True, n_targets_batch=batch_sz)
+        w_ovfm_np = backend.to_numpy(w_ovfm)
+        i_ovfm_np = backend.to_numpy(i_ovfm)
+        assert np.isfinite(w_ovfm_np).all()
+        assert np.isfinite(i_ovfm_np).all()
+        # Col 0 ([100, 0]) and Col 1 ([0, 100]) match the +inf ridgeless limits
+        assert_array_almost_equal(w_ovfm_np[:, 0], w_nf_np[:, 0], decimal=4)
+        assert_array_almost_equal(i_ovfm_np[0], i_nf_np[0], decimal=4)
+        assert_array_almost_equal(w_ovfm_np[:, 1], w_nf_np[:, 1], decimal=4)
+        assert_array_almost_equal(i_ovfm_np[1], i_nf_np[1], decimal=4)
+
+    # 4. Multi-group (> 32 groups) with fit_intercept=True and n_targets_batch.
+    n_many = 36
+    Y_many = backend.asarray(
+        rng.randn(n_samples, n_many) + 2.0, dtype=backend.float32)
+    deltas_many = backend.asarray(
+        rng.uniform(-1.5, 1.5, size=(2, n_many)), dtype=backend.float32)
+    w_many, i_many = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_32, Y_many, deltas_many, alpha=1.5, fit_intercept=True,
+        n_targets_batch=3)
+    w_many_cg, i_many_cg = solve_weighted_kernel_ridge_conjugate_gradient(
+        Ks_32, Y_many, deltas_many, alpha=1.5, fit_intercept=True,
+        max_iter=3000, tol=1e-6, n_targets_batch=3)
+    assert_array_almost_equal(w_many, w_many_cg, decimal=3)
+    assert_array_almost_equal(i_many, i_many_cg, decimal=3)
