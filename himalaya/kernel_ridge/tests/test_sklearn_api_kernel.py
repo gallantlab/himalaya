@@ -298,15 +298,18 @@ def test_multiple_kernel_ridge_cv_precomputed(backend, solver):
                               model_2.predict(Ks[0][None]))
 
 
-@pytest.mark.parametrize('solver', ['conjugate_gradient', 'gradient_descent'])
+@pytest.mark.parametrize(
+    'solver', ['eigenvalues', 'conjugate_gradient', 'gradient_descent'])
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
 def test_weighted_kernel_ridge_precomputed(backend, solver):
     backend = set_backend(backend)
     Xs, Ks, Y = _create_dataset(backend)
 
-    model_1 = WeightedKernelRidge(kernels=["linear"])
+    model_1 = WeightedKernelRidge(kernels=["linear"], solver=solver,
+                                  random_state=0)
     model_1.fit(Xs[0], Y)
-    model_2 = WeightedKernelRidge(kernels="precomputed")
+    model_2 = WeightedKernelRidge(kernels="precomputed", solver=solver,
+                                  random_state=0)
     model_2.fit(Ks[0][None], Y)
 
     assert_array_almost_equal(model_1.dual_coef_, model_2.dual_coef_)
@@ -720,6 +723,7 @@ if version.parse(sklearn.__version__) >= version.parse("1.6"):
     KernelRidgeCV_(),
     MultipleKernelRidgeCV_(),
     WeightedKernelRidge_(),
+    WeightedKernelRidge_(solver="eigenvalues"),
 ], **parametrize_kwargs)
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
 def test_check_estimator(estimator, check, backend):
@@ -916,3 +920,163 @@ def test_kernel_ridge_sigmoid_strongly_indefinite(backend):
         assert_array_almost_equal(dual_coef, reference.dual_coef_, decimal=5)
         assert_array_almost_equal(model.predict(X), reference.predict(
             backend.to_numpy(X)), decimal=5)
+
+
+@pytest.mark.parametrize('use_sample_weight', [False, True])
+@pytest.mark.parametrize('multitarget', [True, False])
+@pytest.mark.parametrize('precomputed', [True, False])
+@pytest.mark.parametrize('method', ['eigh', 'svd'])
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_weighted_kernel_ridge_eigenvalues_vs_iterative_parity(
+        backend, method, precomputed, multitarget, use_sample_weight):
+    backend = set_backend(backend)
+    rng = np.random.RandomState(21)
+    n_samples, n_targets = 24, 6
+    Xs = [
+        backend.asarray(rng.randn(n_samples, n_feat), backend.float64)
+        for n_feat in (35, 45)
+    ]
+    Ks = backend.stack([backend.matmul(X, X.T) for X in Xs])
+    Y = backend.asarray(rng.randn(n_samples, n_targets), backend.float64)
+
+    if precomputed:
+        X_in = Ks
+        kernels = "precomputed"
+        n_kernels = Ks.shape[0]
+    else:
+        X_in = Xs[0]
+        kernels = ["linear", "polynomial"]
+        n_kernels = 2
+
+    if multitarget:
+        base_gammas = rng.dirichlet([0.5] * n_kernels, size=2)
+        target_alphas = np.array([0.5, 2.0, 10.0, 0.5, 10.0, 2.0])
+        g_ids = np.array([0, 1, 0, 1, 0, 1])
+        deltas_np = (np.log(base_gammas[g_ids].T)
+                     - np.log(target_alphas[None, :]))
+        deltas = backend.asarray(deltas_np, backend.float64)
+        y_in = Y
+    else:
+        deltas = backend.asarray(
+            np.log(rng.uniform(0.3, 2.0, size=(n_kernels, ))),
+            backend.float64)
+        y_in = Y[:, 0]
+
+    sample_weight = None
+    if use_sample_weight:
+        sample_weight = backend.asarray(
+            rng.uniform(0.3, 2.5, size=(n_samples, )), backend.float64)
+
+    model_eig = WeightedKernelRidge(
+        alpha=1.0, deltas=deltas, kernels=kernels, solver="eigenvalues",
+        solver_params=dict(method=method))
+    model_eig.fit(X_in, y_in, sample_weight=sample_weight)
+
+    model_cg = WeightedKernelRidge(
+        alpha=1.0, deltas=deltas, kernels=kernels, solver="conjugate_gradient",
+        solver_params=dict(max_iter=3000, tol=1e-7))
+    model_cg.fit(X_in, y_in, sample_weight=sample_weight)
+
+    decimal = 3 if backend.name in ["torch_cuda", "torch_mps"] else 5
+    assert model_eig.dual_coef_.shape == model_cg.dual_coef_.shape
+    assert model_eig.deltas_.shape == model_cg.deltas_.shape
+    assert_array_almost_equal(
+        model_eig.dual_coef_, model_cg.dual_coef_, decimal=decimal)
+    assert_array_almost_equal(
+        model_eig.deltas_, model_cg.deltas_, decimal=decimal)
+    assert_array_almost_equal(
+        model_eig.predict(X_in), model_cg.predict(X_in), decimal=decimal)
+    assert_array_almost_equal(
+        model_eig.predict(X_in, split=True),
+        model_cg.predict(X_in, split=True), decimal=decimal)
+    assert_array_almost_equal(
+        model_eig.score(X_in, y_in),
+        model_cg.score(X_in, y_in), decimal=decimal)
+    assert_array_almost_equal(
+        model_eig.score(X_in, y_in, split=True),
+        model_cg.score(X_in, y_in, split=True), decimal=decimal)
+
+    if precomputed and multitarget:
+        primal_eig = model_eig.get_primal_coef(Xs_fit=Xs)
+        primal_cg = model_cg.get_primal_coef(Xs_fit=Xs)
+        for p_e, p_c in zip(primal_eig, primal_cg):
+            assert_array_almost_equal(p_e, p_c, decimal=decimal)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_weighted_kernel_ridge_eigenvalues_vs_kernel_ridge(backend):
+    backend = set_backend(backend)
+    Xs, Ks, Y = _create_dataset(backend)
+    deltas = backend.asarray([0.4, -0.7], dtype=Ks.dtype)
+    K_sum = (backend.exp(deltas)[:, None, None] * Ks).sum(0)
+    alpha = backend.asarray([0.5, 2.0, 10.0], dtype=Ks.dtype)
+
+    wkr = WeightedKernelRidge(
+        alpha=alpha, deltas=deltas, kernels="precomputed",
+        solver="eigenvalues").fit(Ks, Y)
+    kr = KernelRidge(
+        alpha=alpha, kernel="precomputed",
+        solver="eigenvalues").fit(K_sum, Y)
+
+    decimal = 3 if backend.name in ["torch_cuda", "torch_mps"] else 5
+    assert_array_almost_equal(wkr.dual_coef_, kr.dual_coef_, decimal=decimal)
+    assert_array_almost_equal(
+        wkr.predict(Ks), kr.predict(K_sum), decimal=decimal)
+
+
+@pytest.mark.parametrize('dtype', ['float32', 'float64'])
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_weighted_kernel_ridge_eigenvalues_refit_from_mkr_cv_parity(
+        backend, dtype):
+    if backend == "torch_mps" and dtype == "float64":
+        pytest.skip("torch_mps does not support float64")
+    backend = set_backend(backend)
+
+    rng = np.random.RandomState(99)
+    n_samples_train, n_samples_test, n_targets = 30, 10, 12
+    Xs_train = [
+        backend.asarray(rng.randn(n_samples_train, nf).astype(dtype))
+        for nf in (25, 30, 20)
+    ]
+    Xs_test = [
+        backend.asarray(rng.randn(n_samples_test, nf).astype(dtype))
+        for nf in (25, 30, 20)
+    ]
+    Ks_train = backend.stack([X @ X.T for X in Xs_train])
+    Ks_test = backend.stack(
+        [X_te @ X_tr.T for X_tr, X_te in zip(Xs_train, Xs_test)])
+    Y_train = backend.asarray(
+        rng.randn(n_samples_train, n_targets).astype(dtype))
+    Y_test = backend.asarray(
+        rng.randn(n_samples_test, n_targets).astype(dtype))
+
+    alphas = np.logspace(-1, 3, 5).astype(dtype)
+    mkr = MultipleKernelRidgeCV(
+        kernels="precomputed", solver="random_search", cv=3, random_state=0,
+        solver_params=dict(n_iter=4, alphas=alphas, progress_bar=False),
+    ).fit(Ks_train, Y_train)
+
+    wkr_eig = WeightedKernelRidge(
+        alpha=1.0, deltas=mkr.deltas_, kernels="precomputed",
+        solver="eigenvalues",
+    ).fit(Ks_train, Y_train)
+
+    wkr_cg = WeightedKernelRidge(
+        alpha=1.0, deltas=mkr.deltas_, kernels="precomputed",
+        solver="conjugate_gradient",
+        solver_params=dict(max_iter=3000, tol=1e-7),
+    ).fit(Ks_train, Y_train)
+
+    decimal = 3 if dtype == "float32" or backend.name == "torch_mps" else 5
+    assert_array_almost_equal(
+        wkr_eig.dual_coef_, mkr.dual_coef_, decimal=decimal)
+    assert_array_almost_equal(
+        wkr_eig.dual_coef_, wkr_cg.dual_coef_, decimal=decimal)
+    assert_array_almost_equal(
+        wkr_eig.predict(Ks_test), mkr.predict(Ks_test), decimal=decimal)
+    assert_array_almost_equal(
+        wkr_eig.predict(Ks_test, split=True),
+        mkr.predict(Ks_test, split=True), decimal=decimal)
+    assert_array_almost_equal(
+        wkr_eig.score(Ks_test, Y_test),
+        mkr.score(Ks_test, Y_test), decimal=decimal)

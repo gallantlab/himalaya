@@ -68,6 +68,7 @@ Solver functions
    solve_kernel_ridge_conjugate_gradient
 
    WEIGHTED_KERNEL_RIDGE_SOLVERS
+   solve_weighted_kernel_ridge_eigenvalues
    solve_weighted_kernel_ridge_gradient_descent
    solve_weighted_kernel_ridge_conjugate_gradient
    solve_weighted_kernel_ridge_neumann_series

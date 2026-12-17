@@ -1033,8 +1033,12 @@ class WeightedKernelRidge(_BaseWeightedKernelRidge):
         docstring of the function: ``WeightedKernelRidge.ALL_KERNELS[kernel]``
 
     solver : str
-        Algorithm used during the fit, "conjugate_gradient", or
-        "gradient_descent".
+        Algorithm used during the fit, "eigenvalues", "conjugate_gradient",
+        or "gradient_descent". The "eigenvalues" solver groups targets with
+        proportional kernel weights ``exp(deltas)`` and solves each group
+        directly via kernel diagonalization, which is much faster when many
+        targets share kernel weight ratios (e.g. when refitting from
+        ``MultipleKernelRidgeCV(solver="random_search")``).
 
     solver_params : dict or None
         Additional parameters for the solver. See more details in the docstring
@@ -1160,7 +1164,7 @@ class WeightedKernelRidge(_BaseWeightedKernelRidge):
             sample_weight = backend.asarray(sample_weight)
             sw = backend.sqrt(sample_weight)[:, None]
             y = y * sw
-            Ks *= (sw @ sw.T)[None]
+            Ks = Ks * (sw @ sw.T)[None]
 
         n_kernels = Ks.shape[0]
         if isinstance(self.deltas, str) and self.deltas == "zeros":
