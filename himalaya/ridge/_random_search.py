@@ -175,7 +175,9 @@ def solve_group_ridge_random_search(
     if n_targets_batch is None:
         n_targets_batch = n_targets
     if n_targets_batch_refit is None:
-        n_targets_batch_refit = n_targets_batch
+        n_targets_batch_refit = (
+            min(n_targets_batch, 8192)
+            if backend.is_in_gpu(gammas) else n_targets_batch)
     if n_alphas_batch is None:
         n_alphas_batch = len(alphas)
 

@@ -155,7 +155,7 @@ def _try_factorize_alpha_operator(ev_sub, C, C_tilde_cache, tau, backend):
     k = int((sw > tau * sw[0]).sum())
     # Account for lower arithmetic intensity of the (ca, k) @ (k, N_te * w)
     # reconstruction GEMM relative to the compute-bound rank-R GEMM.
-    if k == 0 or k * (rank + 4 * ca) >= 0.65 * ca * rank:
+    if k == 0 or k * (rank + 2 * ca) >= 0.85 * ca * rank:
         return None
 
     if "C_tilde" not in C_tilde_cache:
@@ -172,6 +172,463 @@ def _try_factorize_alpha_operator(ev_sub, C, C_tilde_cache, tau, backend):
     return L, M_basis, k
 
 
+def _evaluate_tile_scores(Yt_test, yh_b, ca, n_samples_test, w, is_l2, is_r2,
+                          safe_var, nonzero_var_mask, score_func, recompute_fn,
+                          backend):
+    """Score a (ca * n_samples_test, w) prediction buffer against Yt_test."""
+    yh_3d = yh_b.reshape(ca, n_samples_test, w)
+    if is_l2 or is_r2:
+        yh_3d -= Yt_test
+        yh_3d *= yh_3d
+        err = yh_3d.sum(1)
+        err_sum = err.sum()
+        if bool(backend.isnan(err_sum) | backend.isinf(err_sum)):
+            recompute_fn()
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=UserWarning)
+                return score_func(
+                    Yt_test, yh_b.reshape(ca, n_samples_test, w))
+        if is_l2:
+            err *= (-1.0 / n_samples_test)
+            return err
+        err /= safe_var
+        return (1.0 - err) * nonzero_var_mask
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=UserWarning)
+        return score_func(Yt_test, yh_3d)
+
+
+def _score_tiles_from_direct_operators(
+        direct_specs, n_samples_test, max_ca, max_k, Y, train_y, test_y,
+        fit_intercept, score_func, scores_fold, n_targets_batch, on_gpu,
+        device, backend, Y_in_cpu):
+    """Score CV fold tiles directly from (m, n_samples_train) operators H."""
+    n_targets = Y.shape[1]
+    ref = direct_specs[0][1]
+    is_l2 = score_func is l2_neg_loss
+    is_r2 = score_func is r2_score
+    target_elems = 33_554_432 if on_gpu else 8_388_608
+    max_batch_targets = min(n_targets, n_targets_batch)
+    tile_size = min(
+        max_batch_targets,
+        max(256, target_elems // max(1, max_ca * n_samples_test)),
+    )
+
+    use_two_slice_zero_copy = (
+        isinstance(train_y, tuple) and not fit_intercept and not Y_in_cpu)
+    max_h_rows = max(
+        (k_op if L_op is not None else ca) * n_samples_test
+        for L_op, _, ca, k_op, _ in direct_specs
+    )
+
+    Yhat_buf = backend.zeros_like(
+        ref, shape=(max_ca * n_samples_test * tile_size, ))
+    Basis_buf = (backend.zeros_like(
+        ref, shape=(max_k * n_samples_test * tile_size, ))
+        if max_k > 0 else None)
+    Tmp_two_slice = (backend.zeros_like(
+        ref, shape=(max_h_rows * tile_size, ))
+        if use_two_slice_zero_copy else None)
+
+    if use_two_slice_zero_copy:
+        s1_tr, s2_tr = train_y
+        n1_tr = s1_tr.stop - s1_tr.start
+        split_specs = [
+            (L_op, H_mat[:, :n1_tr], H_mat[:, n1_tr:], ca, k_op, out_idx)
+            for L_op, H_mat, ca, k_op, out_idx in direct_specs
+        ]
+    else:
+        split_specs = None
+
+    for start in range(0, n_targets, n_targets_batch):
+        stop = min(start + n_targets_batch, n_targets)
+        batch = slice(start, stop)
+        Ytrain = (None if use_two_slice_zero_copy else
+                  _slice_y_fold(Y, train_y, batch, device, backend))
+        Ytest = _slice_y_fold(Y, test_y, batch, device, backend)
+        if fit_intercept:
+            Ytrain_mean = Ytrain.mean(0)
+            Ytrain = Ytrain - Ytrain_mean
+            Ytest = Ytest - Ytrain_mean
+
+        batch_targets = stop - start
+        for t0 in range(0, batch_targets, tile_size):
+            t1 = min(t0 + tile_size, batch_targets)
+            w = t1 - t0
+            col_slice = slice(start + t0, start + t1)
+            Yt_test = Ytest[:, t0:t1]
+
+            if is_r2:
+                yt_var = ((Yt_test - Yt_test.mean(0)) ** 2).sum(0)
+                zero_var = yt_var == 0
+                nonzero_var_mask = backend.asarray(
+                    ~zero_var, dtype=yt_var.dtype)
+                safe_var = yt_var + backend.asarray(
+                    zero_var, dtype=yt_var.dtype)
+            else:
+                safe_var = None
+                nonzero_var_mask = None
+
+            if use_two_slice_zero_copy:
+                Y1_sub = Y[s1_tr, col_slice]
+                Y2_sub = Y[s2_tr, col_slice]
+                for L_op, H1, H2, ca, k_op, out_idx in split_specs:
+                    yh_b = Yhat_buf[:ca * n_samples_test * w].reshape(
+                        ca * n_samples_test, w)
+
+                    def _compute_two_slice():
+                        rows = (k_op if L_op is not None else ca) * n_samples_test
+                        dst = (Basis_buf[:rows * w].reshape(rows, w)
+                               if L_op is not None else yh_b)
+                        tmp = Tmp_two_slice[:rows * w].reshape(rows, w)
+                        backend.matmul(H1, Y1_sub, out=dst)
+                        backend.matmul(H2, Y2_sub, out=tmp)
+                        dst += tmp
+                        if L_op is not None:
+                            backend.matmul(
+                                L_op, dst.reshape(k_op, n_samples_test * w),
+                                out=yh_b.reshape(ca, n_samples_test * w))
+
+                    _compute_two_slice()
+                    scores_fold[out_idx, col_slice] = _evaluate_tile_scores(
+                        Yt_test, yh_b, ca, n_samples_test, w, is_l2, is_r2,
+                        safe_var, nonzero_var_mask, score_func,
+                        _compute_two_slice, backend)
+            else:
+                Yt_train = Ytrain[:, t0:t1]
+                for L_op, H_mat, ca, k_op, out_idx in direct_specs:
+                    yh_b = Yhat_buf[:ca * n_samples_test * w].reshape(
+                        ca * n_samples_test, w)
+
+                    def _compute_dense():
+                        if L_op is not None:
+                            rows = k_op * n_samples_test
+                            basis_b = Basis_buf[:rows * w].reshape(rows, w)
+                            backend.matmul(H_mat, Yt_train, out=basis_b)
+                            backend.matmul(
+                                L_op, basis_b.reshape(k_op, n_samples_test * w),
+                                out=yh_b.reshape(ca, n_samples_test * w))
+                        else:
+                            backend.matmul(H_mat, Yt_train, out=yh_b)
+
+                    _compute_dense()
+                    scores_fold[out_idx, col_slice] = _evaluate_tile_scores(
+                        Yt_test, yh_b, ca, n_samples_test, w, is_l2, is_r2,
+                        safe_var, nonzero_var_mask, score_func,
+                        _compute_dense, backend)
+
+        del Ytrain, Ytest
+
+
+def _make_cholesky_workspace(K_mat, backend):
+    """Allocate reusable workspace for shifted Cholesky factorizations."""
+    n = K_mat.shape[0]
+    if backend.name.startswith("torch"):
+        import torch
+        on_mps = K_mat.device.type == "mps"
+        K_src = K_mat.cpu() if on_mps else K_mat
+        K_work = torch.empty_like(K_src)
+        L_buf = torch.empty_like(K_src)
+        info_buf = torch.empty((), dtype=torch.int32, device=K_src.device)
+
+        def check_psd(shift):
+            K_work.copy_(K_src)
+            K_work.diagonal().add_(float(shift))
+            torch.linalg.cholesky_ex(
+                K_work, check_errors=False, out=(L_buf, info_buf))
+            return int(info_buf.item()) == 0
+
+        def solve_right_batch(Ktest, shifts_np, H_out_3d):
+            if len(shifts_np) == 0:
+                return True
+            Kte_src = Ktest.cpu() if on_mps else Ktest
+            Tmp_buf = torch.empty_like(Kte_src)
+            H_dst = (torch.empty(
+                (len(shifts_np), Kte_src.shape[0], n),
+                dtype=Kte_src.dtype, device=Kte_src.device)
+                if on_mps else H_out_3d)
+            bad_info = torch.zeros((), dtype=torch.int32, device=K_src.device)
+            for j, shift in enumerate(shifts_np):
+                K_work.copy_(K_src)
+                K_work.diagonal().add_(float(shift))
+                torch.linalg.cholesky_ex(
+                    K_work, check_errors=False, out=(L_buf, info_buf))
+                bad_info |= info_buf
+                torch.linalg.solve_triangular(
+                    L_buf.T, Kte_src, upper=True, left=False, out=Tmp_buf)
+                torch.linalg.solve_triangular(
+                    L_buf, Tmp_buf, upper=False, left=False, out=H_dst[j])
+            if int(bad_info.item()) != 0:
+                return False
+            if on_mps:
+                H_out_3d[:len(shifts_np)].copy_(H_dst.to(K_mat.device))
+            return True
+
+        def solve_factored_left(Y_rhs):
+            Y_s = Y_rhs.cpu() if on_mps else Y_rhs
+            Z = torch.linalg.solve_triangular(
+                L_buf, Y_s, upper=False, left=True)
+            W = torch.linalg.solve_triangular(
+                L_buf.T, Z, upper=True, left=True)
+            return W.to(Y_rhs.device) if on_mps else W
+
+        return {
+            "check_psd": check_psd,
+            "solve_right_batch": solve_right_batch,
+            "factor_shift": check_psd,
+            "solve_factored_left": solve_factored_left,
+        }
+
+    if backend.name == "numpy":
+        import scipy.linalg
+        K_work = np.empty_like(K_mat)
+        L_holder = [None]
+
+        def factor_shift(shift):
+            np.copyto(K_work, K_mat)
+            K_work.flat[::n + 1] += shift
+            try:
+                L_holder[0] = scipy.linalg.cho_factor(
+                    K_work, lower=True, overwrite_a=True, check_finite=False)
+                return True
+            except scipy.linalg.LinAlgError:
+                return False
+
+        def solve_right_batch(Ktest, shifts_np, H_out_3d):
+            if len(shifts_np) == 0:
+                return True
+            Kte_T = np.ascontiguousarray(Ktest.T)
+            for j, shift in enumerate(shifts_np):
+                if not factor_shift(shift):
+                    return False
+                H_out_3d[j] = scipy.linalg.cho_solve(
+                    L_holder[0], Kte_T, check_finite=False).T
+            return True
+
+        def solve_factored_left(Y_rhs):
+            return scipy.linalg.cho_solve(
+                L_holder[0], Y_rhs, check_finite=False)
+
+        return {
+            "check_psd": factor_shift,
+            "solve_right_batch": solve_right_batch,
+            "factor_shift": factor_shift,
+            "solve_factored_left": solve_factored_left,
+        }
+
+    if backend.name == "cupy":  # pragma: no cover
+        import cupy
+        import cupyx.scipy.linalg
+        K_work = cupy.empty_like(K_mat)
+        L_holder = [None]
+        diag_idx = cupy.arange(n)
+
+        def factor_shift(shift):
+            K_work[...] = K_mat
+            K_work[diag_idx, diag_idx] += shift
+            try:
+                L_holder[0] = cupy.linalg.cholesky(K_work)
+                return True
+            except cupy.linalg.LinAlgError:
+                return False
+
+        def solve_right_batch(Ktest, shifts_np, H_out_3d):
+            if len(shifts_np) == 0:
+                return True
+            Kte_T = cupy.ascontiguousarray(Ktest.T)
+            for j, shift in enumerate(shifts_np):
+                if not factor_shift(shift):
+                    return False
+                Z = cupyx.scipy.linalg.solve_triangular(
+                    L_holder[0], Kte_T, lower=True, check_finite=False)
+                H_out_3d[j] = cupyx.scipy.linalg.solve_triangular(
+                    L_holder[0], Z, trans="T", lower=True,
+                    check_finite=False).T
+            return True
+
+        def solve_factored_left(Y_rhs):
+            Z = cupyx.scipy.linalg.solve_triangular(
+                L_holder[0], Y_rhs, lower=True, check_finite=False)
+            return cupyx.scipy.linalg.solve_triangular(
+                L_holder[0], Z, trans="T", lower=True, check_finite=False)
+
+        return {
+            "check_psd": factor_shift,
+            "solve_right_batch": solve_right_batch,
+            "factor_shift": factor_shift,
+            "solve_factored_left": solve_factored_left,
+        }
+
+    return None  # pragma: no cover
+
+
+def _build_cholesky_operator_spec(Ktrain, Ktest, a_sub_np, s_K, eps, ws,
+                                  backend):
+    """Build direct (L_op, H_mat, ca, k_op) operator via Cholesky + Neumann."""
+    ca = len(a_sub_np)
+    n_te, n_tr = Ktest.shape
+    neumann_thresh = 2.0 * s_K / np.sqrt(eps) if s_K > 0 else 0.0
+    zero_order_thresh = 2.0 * s_K / eps if s_K > 0 else 0.0
+
+    chol_idx = np.flatnonzero(a_sub_np < neumann_thresh)
+    neu_idx = np.flatnonzero(a_sub_np >= neumann_thresh)
+    need_second = (bool(np.any(a_sub_np[neu_idx] < zero_order_thresh))
+                   if len(neu_idx) > 0 else False)
+    n_extra = (2 if need_second else 1) if len(neu_idx) > 0 else 0
+    k_tot = len(chol_idx) + n_extra
+
+    if len(neu_idx) > 0 and k_tot < ca:
+        H_3d = backend.zeros_like(Ktest, shape=(k_tot, n_te, n_tr))
+        if not ws["solve_right_batch"](
+                Ktest, a_sub_np[chol_idx], H_3d[:len(chol_idx)]):
+            return None
+        a0_neu = a_sub_np[neu_idx[0]]
+        inv_a0 = float(1.0 / a0_neu)
+        Kte_scaled = Ktest * inv_a0
+        H_3d[len(chol_idx)] = Kte_scaled
+        if need_second:
+            H_3d[len(chol_idx) + 1] = -backend.matmul(
+                Kte_scaled, Ktrain * inv_a0)
+
+        L_np = np.zeros((ca, k_tot), dtype=np.float64)
+        for j, idx in enumerate(chol_idx):
+            L_np[idx, j] = 1.0
+        ratios = a0_neu / a_sub_np[neu_idx]
+        L_np[neu_idx, len(chol_idx)] = ratios
+        if need_second:
+            L_np[neu_idx, len(chol_idx) + 1] = ratios ** 2
+        L_op = backend.asarray_like(L_np, Ktest)
+        return L_op, H_3d.reshape(k_tot * n_te, n_tr), ca, k_tot
+
+    H_3d = backend.zeros_like(Ktest, shape=(ca, n_te, n_tr))
+    if not ws["solve_right_batch"](Ktest, a_sub_np, H_3d):
+        return None
+    return None, H_3d.reshape(ca * n_te, n_tr), ca, 0
+
+
+def _score_cv_fold_cholesky(
+        Ktrain, Ktest, alphas, alphas_np, Y, train_y, test_y, fit_intercept,
+        score_func, scores_fold, n_targets_batch, n_alphas_batch, device,
+        backend, Y_in_cpu=False):
+    """Score a CV fold via Cholesky + exact Neumann basis without eigh."""
+    ws = _make_cholesky_workspace(Ktrain, backend)
+    if ws is None:
+        return False
+
+    dtype_str = _dtype_to_str(Ktrain.dtype)
+    eps = np.finfo(dtype_str).eps
+    s_K = float(backend.to_numpy(backend.norm(Ktrain)))
+    noise_floor = eps * s_K
+
+    order = np.argsort(alphas_np)
+    too_small_mask = None
+    if not ws["check_psd"](0.5 * alphas_np[order[0]] - noise_floor):
+        if not ws["check_psd"](0.5 * alphas_np[order[-1]] - noise_floor):
+            scores_fold[:, :] = -1e5
+            return True
+        lo, hi = 0, len(order) - 1
+        while lo + 1 < hi:
+            mid = (lo + hi) // 2
+            if ws["check_psd"](0.5 * alphas_np[order[mid]] - noise_floor):
+                hi = mid
+            else:
+                lo = mid
+        too_small_mask = np.zeros(len(alphas_np), dtype=bool)
+        too_small_mask[order[:hi]] = True
+        too_small_dev = backend.asarray(
+            too_small_mask, dtype=backend.bool, device=device)
+        scores_fold[too_small_dev, :] = -1e5
+
+    n_alphas = len(alphas_np)
+    direct_specs = []
+    max_ca = 0
+    max_k = 0
+    for a_start in range(0, n_alphas, n_alphas_batch):
+        a_stop = min(a_start + n_alphas_batch, n_alphas)
+        a_slice = slice(a_start, a_stop)
+        if too_small_mask is not None:
+            valid_sub = ~too_small_mask[a_slice]
+            if not np.any(valid_sub):
+                continue
+            if np.all(valid_sub):
+                a_sub_np = alphas_np[a_slice]
+                out_idx = a_slice
+            else:
+                rel_np = np.flatnonzero(valid_sub)
+                a_sub_np = alphas_np[a_slice][rel_np]
+                out_idx = backend.asarray(rel_np + a_start, device=device)
+        else:
+            a_sub_np = alphas_np[a_slice]
+            out_idx = a_slice
+
+        spec = _build_cholesky_operator_spec(
+            Ktrain, Ktest, a_sub_np, s_K, eps, ws, backend)
+        if spec is None:
+            return False
+        L_op, H_mat, ca, k_op = spec
+        if ca > max_ca:
+            max_ca = ca
+        if k_op > max_k:
+            max_k = k_op
+        direct_specs.append((L_op, H_mat, ca, k_op, out_idx))
+    del ws
+
+    _score_tiles_from_direct_operators(
+        direct_specs=direct_specs, n_samples_test=Ktest.shape[0],
+        max_ca=max_ca, max_k=max_k, Y=Y, train_y=train_y, test_y=test_y,
+        fit_intercept=fit_intercept, score_func=score_func,
+        scores_fold=scores_fold, n_targets_batch=n_targets_batch,
+        on_gpu=backend.is_in_gpu(Ktest), device=device, backend=backend,
+        Y_in_cpu=Y_in_cpu)
+    return True
+
+
+def _try_refit_weights_cholesky(
+        K, Y, target_indices_np, alphas_ii, n_targets_batch_refit,
+        max_unique_alphas, Y_in_cpu, device, backend):
+    """Refit dual weights via Cholesky per unique winning alpha if K is PSD."""
+    alphas_ii_np = np.asarray(backend.to_numpy(alphas_ii), dtype=np.float64)
+    unique_alphas, inv_idx = np.unique(alphas_ii_np, return_inverse=True)
+    if (len(unique_alphas) > max_unique_alphas or unique_alphas[0] <= 0
+            or not np.all(np.isfinite(unique_alphas))):
+        return None
+
+    dtype_str = _dtype_to_str(K.dtype)
+    mean_diag = float(np.mean(np.abs(
+        np.asarray(backend.to_numpy(backend.diagonal_view(K)),
+                   dtype=np.float64))))
+    jitter = max(1e-6 * mean_diag, float(np.finfo(dtype_str).tiny))
+    if mean_diag > 0 and unique_alphas[0] < 100.0 * jitter:
+        return None
+
+    ws = _make_cholesky_workspace(K, backend)
+    if ws is None or not ws["check_psd"](jitter):
+        return None
+
+    n_samples = K.shape[0]
+    dual_weights = backend.zeros_like(
+        K, shape=(n_samples, len(alphas_ii_np)), device="cpu")
+    single_unique = len(unique_alphas) == 1
+    for u_idx, alpha_u in enumerate(unique_alphas):
+        if not ws["factor_shift"](alpha_u):
+            return None
+        rel_pos = (None if single_unique else
+                   np.flatnonzero(inv_idx == u_idx))
+        cols_u = (target_indices_np if single_unique else
+                  target_indices_np[rel_pos])
+        for start in range(0, len(cols_u), n_targets_batch_refit):
+            batch = slice(start, start + n_targets_batch_refit)
+            cols_chunk = (cols_u[batch] if Y_in_cpu else
+                          backend.to_gpu(cols_u[batch], device=device))
+            Y_sub = backend.to_gpu(Y[:, cols_chunk], device=device)
+            weights_sub = ws["solve_factored_left"](Y_sub)
+            dst_cols = batch if single_unique else rel_pos[batch]
+            dual_weights[:, dst_cols] = backend.to_cpu(weights_sub)
+            del Y_sub, weights_sub
+    return dual_weights
+
+
 def _score_cv_fold_from_decomposition(
         C, U, ev_weighting, too_small_alphas, Y, train_y, test_y,
         fit_intercept, score_func, scores_fold, n_targets_batch,
@@ -184,6 +641,7 @@ def _score_cv_fold_from_decomposition(
     (n_samples_train, rank).
     """
     n_samples_test, rank = C.shape
+    n_samples_train = U.shape[0]
     n_alphas = ev_weighting.shape[0]
     n_targets = Y.shape[1]
 
@@ -217,13 +675,13 @@ def _score_cv_fold_from_decomposition(
         alpha_specs.append((ev_sub, ca, out_idx))
 
     dtype_str = _dtype_to_str(C.dtype)
-    tau = 2e-8 if dtype_str == "float32" else 2e-16
+    tau = 1e-7 if dtype_str == "float32" else 2e-16
     on_gpu = backend.is_in_gpu(C)
     C_tilde_cache = {}
     max_k = 0
 
     if len(alpha_specs) == 1:
-        ev_sub0, ca0, _ = alpha_specs[0]
+        ev_sub0, ca0, out_idx0 = alpha_specs[0]
         # On GPU, only pay the small host-device SVD transfer when total GEMM
         # work is large enough to amortize synchronization.
         worth_svd_check = (
@@ -236,9 +694,37 @@ def _score_cv_fold_from_decomposition(
         if single_factor is not None:
             single_M_2d = None
             max_k = single_factor[2]
+            m_rows = max_k * n_samples_test
         else:
             single_M_2d = (ev_sub0[:, None, :] * C[None, :, :]).reshape(
                 ca0 * n_samples_test, rank)
+            m_rows = ca0 * n_samples_test
+
+        # When rank ~ n_samples_train and m_rows < n_targets, contracting
+        # H = M @ U.T once per fold eliminates the (rank, N_tr) @ (N_tr, T)
+        # eigenspace projection of Ytrain across all targets.
+        flops_ord1 = (rank * n_samples_train * n_targets
+                      + m_rows * rank * n_targets)
+        flops_ord2 = (m_rows * rank * n_samples_train
+                      + m_rows * n_samples_train * n_targets)
+        if flops_ord2 < 0.95 * flops_ord1:
+            if single_factor is not None:
+                L_op, M_basis, k_op = single_factor
+                H_mat = backend.matmul(M_basis, U.T)
+                del M_basis
+                direct_specs = [(L_op, H_mat, ca0, k_op, out_idx0)]
+            else:
+                H_mat = backend.matmul(single_M_2d, U.T)
+                direct_specs = [(None, H_mat, ca0, 0, out_idx0)]
+            del single_factor, single_M_2d, C_tilde_cache
+            _score_tiles_from_direct_operators(
+                direct_specs=direct_specs, n_samples_test=n_samples_test,
+                max_ca=max_ca, max_k=max_k, Y=Y, train_y=train_y,
+                test_y=test_y, fit_intercept=fit_intercept,
+                score_func=score_func, scores_fold=scores_fold,
+                n_targets_batch=n_targets_batch, on_gpu=on_gpu, device=device,
+                backend=backend, Y_in_cpu=Y_in_cpu)
+            return
     else:
         single_factor = None
         single_M_2d = None
@@ -321,39 +807,21 @@ def _score_cv_fold_from_decomposition(
                     ~zero_var, dtype=yt_var.dtype)
                 safe_var = yt_var + backend.asarray(
                     zero_var, dtype=yt_var.dtype)
+            else:
+                safe_var = None
+                nonzero_var_mask = None
 
             for ev_sub, ca, out_idx in alpha_specs:
                 yh_b = Yhat_buf[:ca * n_samples_test * w].reshape(
                     ca * n_samples_test, w)
                 _predict_tile(ev_sub, ca, p_b, yh_b, w)
-                yh_3d = yh_b.reshape(ca, n_samples_test, w)
-
-                if is_l2 or is_r2:
-                    yh_3d -= Yt_test
-                    yh_3d *= yh_3d
-                    err = yh_3d.sum(1)
-                    err_sum = err.sum()
-                    if bool(backend.isnan(err_sum) | backend.isinf(err_sum)):
-                        _predict_tile(ev_sub, ca, p_b, yh_b, w)
-                        with warnings.catch_warnings():
-                            warnings.filterwarnings("ignore",
-                                                    category=UserWarning)
-                            score_tile = score_func(
-                                Yt_test, yh_b.reshape(ca, n_samples_test, w))
-                    elif is_l2:
-                        err *= (-1.0 / n_samples_test)
-                        score_tile = err
-                    else:
-                        err /= safe_var
-                        score_tile = (1.0 - err) * nonzero_var_mask
-                else:
-                    with warnings.catch_warnings():
-                        warnings.filterwarnings("ignore", category=UserWarning)
-                        score_tile = score_func(Yt_test, yh_3d)
-
-                scores_fold[out_idx, col_slice] = score_tile
+                scores_fold[out_idx, col_slice] = _evaluate_tile_scores(
+                    Yt_test, yh_b, ca, n_samples_test, w, is_l2, is_r2,
+                    safe_var, nonzero_var_mask, score_func,
+                    lambda: _predict_tile(ev_sub, ca, p_b, yh_b, w), backend)
 
         del Ytrain, Ytest
+
 
 
 def solve_multiple_kernel_ridge_random_search(
@@ -423,8 +891,8 @@ def solve_multiple_kernel_ridge_random_search(
         If False, take the best.
     Y_in_cpu : bool
         If True, keep the target values ``Y`` in CPU memory (slower).
-    diagonalize_method : str in {"eigh", "svd"}
-        Method used to diagonalize the kernel.
+    diagonalize_method : str in {"eigh", "svd", "cholesky"}
+        Method used to diagonalize or factorize the kernel.
     return_alphas : bool
         If True, return the best alpha value for each target.
 
@@ -494,11 +962,13 @@ def solve_multiple_kernel_ridge_random_search(
     if n_targets_batch is None:
         n_targets_batch = n_targets
     if n_targets_batch_refit is None:
-        n_targets_batch_refit = n_targets_batch
+        n_targets_batch_refit = (
+            min(n_targets_batch, 8192)
+            if backend.is_in_gpu(gammas) else n_targets_batch)
     if n_alphas_batch is None:
         n_alphas_batch = len(alphas)
 
-    if diagonalize_method not in ("eigh", "svd"):
+    if diagonalize_method not in ("eigh", "svd", "cholesky"):
         raise ValueError("Unknown method=%r." % (diagonalize_method, ))
 
     cv = check_cv(cv, Y)
@@ -551,6 +1021,10 @@ def solve_multiple_kernel_ridge_random_search(
     epsilon = np.finfo(_dtype_to_str(dtype)).eps
     scores = backend.zeros_like(gammas,
                                 shape=(n_splits, len(alphas), n_targets))
+    on_cuda_gpu = backend.name in ("torch_cuda", "cupy")
+    alphas_np = np.asarray(backend.to_numpy(alphas), dtype=np.float64)
+    alphas_positive = bool(
+        np.all(np.isfinite(alphas_np)) and np.all(alphas_np > 0))
 
     def _compute_weighted_kernel(gamma_vec):
         if Ks_in_cpu:
@@ -572,6 +1046,9 @@ def solve_multiple_kernel_ridge_random_search(
         if jitter_alphas:
             noise = backend.asarray_like(random_generator.rand(), alphas)
             alphas = given_alphas * (10 ** (noise - 0.5))
+            alphas_np = np.asarray(backend.to_numpy(alphas), dtype=np.float64)
+            alphas_positive = bool(
+                np.all(np.isfinite(alphas_np)) and np.all(alphas_np > 0))
 
         for jj, (train_dev, test_dev, train_y, test_y) in enumerate(splits):
             Ktrain, Ktest = _extract_kernel_fold(
@@ -582,29 +1059,48 @@ def solve_multiple_kernel_ridge_random_search(
                 Ktrain = centerer.fit_transform(Ktrain)
                 Ktest = centerer.transform(Ktest)
 
-            if diagonalize_method == "eigh":
-                eigenvalues, V = backend.eigh(Ktrain)
-                U = V
-                Vt_T = V
-            else:
-                U, eigenvalues, Vt = backend.svd(Ktrain)
-                Vt_T = Vt.T
+            use_cholesky_cv = (
+                alphas_positive and (
+                    diagonalize_method == "cholesky"
+                    or (diagonalize_method == "eigh" and on_cuda_gpu
+                        and Ktrain.shape[0] >= 128 and len(alphas_np) <= 64)
+                )
+            )
+            scored_with_cholesky = False
+            if use_cholesky_cv:
+                scored_with_cholesky = _score_cv_fold_cholesky(
+                    Ktrain=Ktrain, Ktest=Ktest, alphas=alphas,
+                    alphas_np=alphas_np, Y=Y, train_y=train_y, test_y=test_y,
+                    fit_intercept=fit_intercept, score_func=score_func,
+                    scores_fold=scores[jj], n_targets_batch=n_targets_batch,
+                    n_alphas_batch=n_alphas_batch, device=device,
+                    backend=backend, Y_in_cpu=Y_in_cpu)
 
-            C = backend.matmul(Ktest, Vt_T)
-            ev_weighting = 1.0 / (alphas[:, None] + eigenvalues[None, :])
-            too_small_alphas = None
-            if eigenvalues[0] < 0:
-                too_small_alphas = alphas < -eigenvalues[0] * 2
+            if not scored_with_cholesky:
+                if diagonalize_method in ("eigh", "cholesky"):
+                    eigenvalues, V = backend.eigh(Ktrain)
+                    U = V
+                    Vt_T = V
+                else:
+                    U, eigenvalues, Vt = backend.svd(Ktrain)
+                    Vt_T = Vt.T
 
-            _score_cv_fold_from_decomposition(
-                C=C, U=U, ev_weighting=ev_weighting,
-                too_small_alphas=too_small_alphas, Y=Y,
-                train_y=train_y, test_y=test_y,
-                fit_intercept=fit_intercept, score_func=score_func,
-                scores_fold=scores[jj], n_targets_batch=n_targets_batch,
-                n_alphas_batch=n_alphas_batch, device=device, backend=backend,
-                Y_in_cpu=Y_in_cpu)
-            del Ktrain, Ktest, eigenvalues, U, Vt_T, C, ev_weighting
+                C = backend.matmul(Ktest, Vt_T)
+                ev_weighting = 1.0 / (alphas[:, None] + eigenvalues[None, :])
+                too_small_alphas = None
+                if eigenvalues[0] < 0:
+                    too_small_alphas = alphas < -eigenvalues[0] * 2
+
+                _score_cv_fold_from_decomposition(
+                    C=C, U=U, ev_weighting=ev_weighting,
+                    too_small_alphas=too_small_alphas, Y=Y,
+                    train_y=train_y, test_y=test_y,
+                    fit_intercept=fit_intercept, score_func=score_func,
+                    scores_fold=scores[jj], n_targets_batch=n_targets_batch,
+                    n_alphas_batch=n_alphas_batch, device=device,
+                    backend=backend, Y_in_cpu=Y_in_cpu)
+                del eigenvalues, U, Vt_T, C, ev_weighting
+            del Ktrain, Ktest
 
         # select best alphas
         alphas_argmax, cv_scores_ii = _select_best_alphas(
@@ -644,6 +1140,17 @@ def solve_multiple_kernel_ridge_random_search(
                     for s, e in zip(feat_bounds[:-1], feat_bounds[1:])
                 ]
 
+            if diagonalize_method == "svd":
+                max_chol_refit = 0
+            elif diagonalize_method == "cholesky":
+                max_chol_refit = max(1, len(alphas))
+            elif on_cuda_gpu:
+                max_chol_refit = 32
+            elif n_samples >= 128:
+                max_chol_refit = 6 if backend.name == "numpy" else 3
+            else:
+                max_chol_refit = 0
+
             for ii in np.unique(best_gamma_indices[valid_winners]):
                 gamma = gammas[int(ii)]
                 target_indices_np = np.flatnonzero(best_gamma_indices == ii)
@@ -654,33 +1161,46 @@ def solve_multiple_kernel_ridge_random_search(
                 alphas_ii = best_alphas[target_indices_dev]
 
                 K = _compute_weighted_kernel(gamma)
-                if diagonalize_method == "eigh":
-                    eigenvalues, V = backend.eigh(K)
-                    U = V
-                    Vt_T = V
+                dual_weights = None
+                if max_chol_refit > 0:
+                    dual_weights = _try_refit_weights_cholesky(
+                        K=K, Y=Y, target_indices_np=target_indices_np,
+                        alphas_ii=alphas_ii,
+                        n_targets_batch_refit=n_targets_batch_refit,
+                        max_unique_alphas=max_chol_refit,
+                        Y_in_cpu=Y_in_cpu, device=device, backend=backend)
+
+                if dual_weights is None:
+                    if diagonalize_method in ("eigh", "cholesky"):
+                        eigenvalues, V = backend.eigh(K)
+                        U = V
+                        Vt_T = V
+                    else:
+                        U, eigenvalues, Vt = backend.svd(K)
+                        Vt_T = Vt.T
+                    del K
+
+                    if eigenvalues[0] < 0:
+                        eigenvalues = backend.clip(eigenvalues, 0, None)
+
+                    dual_weights = backend.zeros_like(
+                        gammas, shape=(n_samples, len(target_indices_np)),
+                        device="cpu")
+                    Ut = U.T
+                    for start in range(0, len(target_indices_np),
+                                       n_targets_batch_refit):
+                        batch = slice(start, start + n_targets_batch_refit)
+                        Y_sub = backend.to_gpu(
+                            Y[:, target_indices_y[batch]], device=device)
+                        Ut_Y = backend.matmul(Ut, Y_sub)
+                        Ut_Y /= (eigenvalues[:, None]
+                                 + alphas_ii[batch][None, :])
+                        weights_sub = backend.matmul(Vt_T, Ut_Y)
+                        dual_weights[:, batch] = backend.to_cpu(weights_sub)
+                        del Y_sub, Ut_Y, weights_sub
+                    del eigenvalues, U, Vt_T
                 else:
-                    U, eigenvalues, Vt = backend.svd(K)
-                    Vt_T = Vt.T
-                del K
-
-                if eigenvalues[0] < 0:
-                    eigenvalues = backend.clip(eigenvalues, 0, None)
-
-                dual_weights = backend.zeros_like(
-                    gammas, shape=(n_samples, len(target_indices_np)),
-                    device="cpu")
-                Ut = U.T
-                for start in range(0, len(target_indices_np),
-                                   n_targets_batch_refit):
-                    batch = slice(start, start + n_targets_batch_refit)
-                    Y_sub = backend.to_gpu(
-                        Y[:, target_indices_y[batch]], device=device)
-                    Ut_Y = backend.matmul(Ut, Y_sub)
-                    Ut_Y /= (eigenvalues[:, None] + alphas_ii[batch][None, :])
-                    weights_sub = backend.matmul(Vt_T, Ut_Y)
-                    dual_weights[:, batch] = backend.to_cpu(weights_sub)
-                    del Y_sub, Ut_Y, weights_sub
-                del eigenvalues, U, Vt_T
+                    del K
 
                 if return_weights == 'primal':
                     primal_weights = backend.zeros_like(
@@ -873,8 +1393,8 @@ def solve_kernel_ridge_cv_eigenvalues(
         If False, take the best.
     Y_in_cpu : bool
         If True, keep the target values ``Y`` in CPU memory (slower).
-    diagonalize_method : str in {"eigh", "svd"}
-        Method used to diagonalize the kernel.
+    diagonalize_method : str in {"eigh", "svd", "cholesky"}
+        Method used to diagonalize or factorize the kernel.
 
     Returns
     -------
