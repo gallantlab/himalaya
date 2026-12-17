@@ -292,3 +292,52 @@ def test_solve_kernel_ridge_eigenvalues_scalar_alpha(backend, many_targets):
     alpha_vec = backend.full_like(K, fill_value=1.5, shape=Y.shape[1])
     w_vec = solver(K, Y, alpha=alpha_vec, n_targets_batch=7)
     assert_array_almost_equal(w_scalar, w_vec)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_kernel_ridge_eigenvalues_negative_eigenvalues(backend):
+    backend = set_backend(backend)
+    Xs, _, Y, _, _ = _create_dataset(backend, intercept=False)
+    n_samples = Y.shape[0]
+    # Rank-5 kernel shifted by -0.5 * I so smallest eigenvalue is exact -0.5
+    K_psd = backend.matmul(Xs[0][:, :5], Xs[0][:, :5].T)
+    eye = backend.asarray_like(np.eye(n_samples), K_psd)
+    K_indef = K_psd - 0.5 * eye
+    solver = KERNEL_RIDGE_SOLVERS["eigenvalues"]
+
+    # 1) negative_eigenvalues="zeros" clips negative eigenvalues BEFORE inverse:
+    # at alpha=0.5001, unclipped 1/(0.5001 - 0.5) = 10000 would blow up, whereas
+    # clipped 1/(0.5001 + 0) matches K_psd with eigenvalues shifted by -0.5 -> clipped.
+    alpha = 0.5001
+    w_clipped = solver(K_indef, Y, alpha=alpha, negative_eigenvalues="zeros")
+    evals_np, evecs_np = scipy.linalg.eigh(backend.to_numpy(K_indef))
+    evals_clipped = np.clip(evals_np, 0.0, None)
+    w_expected = (
+        evecs_np @ ((evecs_np.T @ backend.to_numpy(Y))
+                    / (evals_clipped[:, None] + alpha))
+    )
+    decimal = 3 if backend.name == "torch_mps" else 6
+    assert_array_almost_equal(w_clipped, w_expected, decimal=decimal)
+
+    # 2) negative_eigenvalues="nan": returns NaN only for targets with alpha < -2*min_eig (1.0)
+    w_nan_all, i_nan_all = solver(
+        K_indef, Y, alpha=0.2, fit_intercept=True, negative_eigenvalues="nan")
+    assert np.all(np.isnan(backend.to_numpy(w_nan_all)))
+    assert np.all(np.isnan(backend.to_numpy(i_nan_all)))
+
+    alpha_mixed = backend.asarray_like([0.2, 2.0, 5.0], K_indef)
+    w_nan_mixed = solver(
+        K_indef, Y, alpha=alpha_mixed, negative_eigenvalues="nan")
+    w_nan_np = backend.to_numpy(w_nan_mixed)
+    assert np.all(np.isnan(w_nan_np[:, 0]))
+    assert not np.any(np.isnan(w_nan_np[:, 1:]))
+
+    # 3) negative_eigenvalues="error" and invalid options
+    with pytest.raises(RuntimeError, match="Negative eigenvalues"):
+        solver(K_indef, Y, alpha=2.0, negative_eigenvalues="error")
+
+    with pytest.raises(ValueError, match="Unknown negative_eigenvalues"):
+        solver(K_indef, Y, alpha=2.0, negative_eigenvalues="invalid")
+
+    with pytest.raises(ValueError, match="Unknown method"):
+        solver(K_psd, Y, alpha=1.0, method="invalid")
