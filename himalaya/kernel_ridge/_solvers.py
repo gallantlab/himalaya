@@ -569,274 +569,6 @@ def solve_weighted_kernel_ridge_neumann_series(Ks, Y, deltas, alpha=1.,
         return dual_weights
 
 
-def _group_deltas(deltas_np, deltas_tol=None):
-    """Group targets whose kernel weights exp(deltas) are proportional.
-
-    Decompose ``exp(deltas[:, t]) = scales[t] * group_gammas[:, inverse[t]]``
-    where each column of ``group_gammas`` is non-negative and sums to 1.
-    Targets whose normalized kernel weights agree within ``deltas_tol`` in
-    L-infinity norm are assigned to the same group so that their normalized
-    weighted kernel only needs to be diagonalized once.
-
-    Non-finite entries are handled consistently with the limit of
-    ``exp(deltas)``:
-    - Any ``NaN`` in ``deltas[:, t]`` sets ``scales[t] = NaN`` so ``NaN``
-      propagates to the corresponding target's weights (and intercept).
-    - ``+inf`` entries in ``deltas[:, t]`` (with no ``NaN``) set
-      ``scales[t] = +inf`` and distribute ``group_gammas`` equally across the
-      ``+inf`` kernels for that target.
-    - All ``-inf`` entries in ``deltas[:, t]`` set ``scales[t] = 0``.
-
-    Parameters
-    ----------
-    deltas_np : numpy.ndarray of shape (n_kernels, n_targets)
-        Log kernel weights on CPU.
-    deltas_tol : float >= 0 or None
-        L-infinity tolerance on normalized kernel weights
-        ``exp(deltas) / sum(exp(deltas))`` for merging targets into the same
-        group. If None, uses ``16 * finfo(dtype).eps`` to absorb floating-point
-        roundoff from ``deltas = log(gammas) - log(alphas)``. Set to 0 for
-        strict bitwise grouping.
-
-    Returns
-    -------
-    group_gammas : numpy.ndarray of shape (n_kernels, n_groups)
-        Normalized kernel weights for each group (columns sum to 1).
-    scales : numpy.ndarray of shape (n_targets, )
-        Per-target total kernel weight ``sum_i exp(deltas[i, t])``.
-    inverse : numpy.ndarray of shape (n_targets, )
-        Group index in ``[0, n_groups)`` for each target.
-    """
-    n_kernels, n_targets = deltas_np.shape
-    dtype = deltas_np.dtype
-    if deltas_tol is None:
-        deltas_tol = 16 * np.finfo(dtype).eps
-
-    gammas = np.full((n_kernels, n_targets), 1.0 / n_kernels, dtype=dtype)
-    scales = np.zeros(n_targets, dtype=dtype)
-
-    nan_col = np.any(np.isnan(deltas_np), axis=0)
-    posinf_entry = deltas_np == np.inf
-    posinf_col = ~nan_col & np.any(posinf_entry, axis=0)
-    neginf_col = ~nan_col & ~posinf_col & np.all(deltas_np == -np.inf, axis=0)
-    normal_col = ~(nan_col | posinf_col | neginf_col)
-
-    if np.any(nan_col):
-        scales[nan_col] = np.nan
-
-    if np.any(posinf_col):
-        inf_ind = posinf_entry[:, posinf_col].astype(dtype)
-        gammas[:, posinf_col] = (
-            inf_ind / np.sum(inf_ind, axis=0, keepdims=True)
-        ).astype(dtype, copy=False)
-        scales[posinf_col] = np.inf
-
-    if np.any(normal_col):
-        d_norm = deltas_np[:, normal_col]
-        d_max = np.max(d_norm, axis=0, keepdims=True)
-        with np.errstate(over="ignore", under="ignore"):
-            u = np.exp(d_norm - d_max)
-            u_sum = np.sum(u, axis=0, keepdims=True)
-            gammas[:, normal_col] = (u / u_sum).astype(dtype, copy=False)
-            scales[normal_col] = np.exp(
-                d_max[0] + np.log(u_sum[0])
-            ).astype(dtype, copy=False)
-
-    if n_targets == 1:
-        return gammas, scales, np.zeros(1, dtype=np.int64)
-    if n_kernels == 1:
-        return (
-            np.ones((1, 1), dtype=dtype),
-            scales,
-            np.zeros(n_targets, dtype=np.int64),
-        )
-
-    uniq_gammas_T, uniq_inv, uniq_counts = np.unique(
-        np.ascontiguousarray(gammas.T),
-        axis=0,
-        return_inverse=True,
-        return_counts=True,
-    )
-    uniq_inv = np.reshape(uniq_inv, (-1, ))
-    uniq_gammas = uniq_gammas_T.T
-    n_uniq = uniq_gammas.shape[1]
-    if deltas_tol == 0 or n_uniq == 1:
-        return uniq_gammas.astype(dtype, copy=False), scales, uniq_inv
-
-    # Project unique columns onto deterministic incommensurable weights so
-    # nearby columns in L-infinity norm lie within a narrow 1D projection window.
-    proj_weights = np.sin(
-        np.arange(1, n_kernels + 1, dtype=np.float64) * 12.9898 + 78.233)
-    proj = proj_weights @ uniq_gammas.astype(np.float64)
-    p_order = np.argsort(proj, kind="mergesort")
-    p_sorted = proj[p_order]
-    g_sorted = uniq_gammas[:, p_order]
-
-    max_proj_gap = (
-        float(deltas_tol) * float(np.sum(np.abs(proj_weights))) * 1.000001)
-    cluster_of_uniq = np.empty(n_uniq, dtype=np.int64)
-    rep_projs = []
-    rep_cols = []
-    for pos in range(n_uniq):
-        col = g_sorted[:, pos]
-        p_val = p_sorted[pos]
-        matched = -1
-        for r_id in range(len(rep_projs) - 1, -1, -1):
-            if p_val - rep_projs[r_id] > max_proj_gap:
-                break
-            if np.max(np.abs(col - rep_cols[r_id])) <= deltas_tol:
-                matched = r_id
-                break
-        if matched == -1:
-            matched = len(rep_projs)
-            rep_projs.append(p_val)
-            rep_cols.append(col)
-        cluster_of_uniq[p_order[pos]] = matched
-
-    n_groups = len(rep_cols)
-    group_gammas_64 = np.zeros((n_kernels, n_groups), dtype=np.float64)
-    np.add.at(
-        group_gammas_64.T,
-        cluster_of_uniq,
-        uniq_gammas_T.astype(np.float64) * uniq_counts[:, None],
-    )
-    group_gammas_64 /= np.sum(group_gammas_64, axis=0, keepdims=True)
-    group_gammas = group_gammas_64.astype(dtype, copy=False)
-    inverse = cluster_of_uniq[uniq_inv]
-    return group_gammas, scales, inverse
-
-
-def _svd_symmetric_eigen(K_g):
-    """Recover orthonormal eigenvectors and signed eigenvalues of symmetric K_g via SVD."""
-    backend = get_backend()
-    U, S, Vt = backend.svd(K_g)
-    V = backend.transpose(Vt)
-    uv = backend.sum(U * V, axis=0)
-
-    signs = backend.ones_like(S)
-    signs[uv < 0] = -1
-    eigenvalues = signs * S
-
-    # Handle the degenerate case where +sigma and -sigma share (or nearly
-    # share) a singular value subspace so ||S_k * (u_k - signs_k * v_k)||_2
-    # exceeds machine precision. Project K_g onto each contiguous cluster of
-    # close singular values and diagonalize the small symmetric block directly.
-    S_np = backend.to_numpy(S)
-    n = K_g.shape[0]
-    eps = np.finfo(S_np.dtype).eps
-    s_max = float(S_np[0]) if S_np.size else 0.0
-    vec_diff = backend.sqrt(backend.sum((U - signs[None, :] * V) ** 2, axis=0))
-    res_tol = 4.0 * np.sqrt(max(n, 1)) * eps * s_max
-    mixed = (S * vec_diff) > res_tol
-    if backend.any(mixed):
-        mixed_np = backend.to_numpy(mixed)
-        U = backend.copy(U)
-        eigenvalues = backend.copy(eigenvalues)
-        pos_tol = n * eps * s_max
-        gaps = (S_np[:-1] - S_np[1:]) <= (1e-2 * S_np[:-1] + pos_tol)
-        visited = np.zeros(len(S_np), dtype=bool)
-        for ii in np.flatnonzero(mixed_np):
-            if visited[ii]:
-                continue
-            start = int(ii)
-            while start > 0 and gaps[start - 1]:
-                start -= 1
-            end = int(ii) + 1
-            while end < len(S_np) and gaps[end - 1]:
-                end += 1
-            visited[start:end] = True
-            sub = slice(start, end)
-            U_sub = U[:, sub]
-            K_sub = backend.matmul(
-                backend.transpose(U_sub), backend.matmul(K_g, U_sub))
-            K_sub = 0.5 * (K_sub + backend.transpose(K_sub))
-            ev_sub, W = backend.eigh(K_sub)
-            U[:, sub] = backend.matmul(U_sub, W)
-            eigenvalues[sub] = ev_sub
-
-    return U, eigenvalues, backend.transpose(U)
-
-
-def _solve_decomposed_kernel_batch(U, eigenvalues, Vt, min_ev, Y_batch,
-                                   scale_batch, alpha_batch,
-                                   check_nan_targets, kv=None):
-    """Solve (scale * U diag(eigenvalues) Vt + alpha I) W = Y for a batch."""
-    backend = get_backend()
-    nan_scale = backend.isnan(scale_batch)
-    inf_scale = backend.isinf(scale_batch)
-    has_nan_scale = bool(backend.any(nan_scale))
-    has_inf_scale = bool(backend.any(inf_scale))
-
-    safe_scale = scale_batch
-    if has_nan_scale or has_inf_scale:
-        safe_scale = backend.copy(scale_batch)
-        if has_nan_scale:
-            safe_scale[nan_scale] = 0
-        if has_inf_scale:
-            safe_scale[inf_scale] = 0
-
-    denom = safe_scale[None, :] * eigenvalues[:, None] + alpha_batch[None, :]
-    inv_ev = 1.0 / denom
-
-    if has_inf_scale:
-        ev_np = backend.to_numpy(eigenvalues)
-        eps = np.finfo(ev_np.dtype).eps
-        max_abs_ev = float(np.max(np.abs(ev_np))) if ev_np.size else 0.0
-        tol_ev = eigenvalues.shape[0] * eps * max_abs_ev
-        zero_ev_np = np.abs(ev_np) <= tol_ev
-        zero_ev = backend.abs(eigenvalues) <= tol_ev
-
-        inf_inv = backend.zeros_like(inv_ev)
-        if backend.any(zero_ev):
-            inf_inv[zero_ev, :] = (
-                backend.ones_like(inv_ev, shape=(1, inv_ev.shape[1]))
-                / alpha_batch[None, :])
-        if inf_scale.shape[0] == 1:
-            inv_ev = inf_inv
-        else:
-            inv_ev[:, inf_scale] = inf_inv[:, inf_scale]
-
-    UT_Y = backend.matmul(backend.transpose(U), Y_batch)
-    weights_batch = backend.matmul(backend.transpose(Vt), inv_ev * UT_Y)
-
-    intercept_shift = None
-    if kv is not None:
-        scaled_inv_ev = safe_scale[None, :] * inv_ev
-        if has_inf_scale:
-            pinv_np = np.where(
-                ~zero_ev_np,
-                1.0 / np.where(~zero_ev_np, ev_np, 1.0),
-                0.0,
-            ).astype(ev_np.dtype, copy=False)
-            pinv_ev = backend.asarray_like(pinv_np, eigenvalues)
-            if inf_scale.shape[0] == 1:
-                scaled_inv_ev = (
-                    pinv_ev[:, None]
-                    * backend.ones_like(inv_ev, shape=(1, inv_ev.shape[1])))
-            else:
-                scaled_inv_ev[:, inf_scale] = pinv_ev[:, None]
-        intercept_shift = backend.matmul(
-            kv[None, :], scaled_inv_ev * UT_Y)[0]
-
-    nan_mask = nan_scale
-    if check_nan_targets:
-        under_reg = (alpha_batch + scale_batch * (min_ev * 2)) < 0
-        nan_mask = nan_mask | under_reg
-
-    if backend.any(nan_mask):
-        if nan_mask.shape[0] == 1:
-            weights_batch = backend.full_like(weights_batch, float("nan"))
-            if intercept_shift is not None:
-                intercept_shift = backend.full_like(
-                    intercept_shift, float("nan"))
-        else:
-            weights_batch[:, nan_mask] = float("nan")
-            if intercept_shift is not None:
-                intercept_shift[nan_mask] = float("nan")
-
-    return weights_batch, intercept_shift
-
-
 def solve_weighted_kernel_ridge_eigenvalues(
         Ks, Y, deltas, alpha=1., method="eigh", fit_intercept=False,
         negative_eigenvalues="zeros", n_targets_batch=None, random_state=None,
@@ -902,6 +634,79 @@ def solve_weighted_kernel_ridge_eigenvalues(
     """
     backend = get_backend()
 
+    ###########################################################################
+    # Validate inputs and center kernels/targets if fitting an intercept.
+    Ks, Y, deltas, alpha = _validate_eigenvalues_inputs(
+        Ks, Y, deltas, alpha, method=method,
+        negative_eigenvalues=negative_eigenvalues,
+        n_targets_batch=n_targets_batch, deltas_tol=deltas_tol)
+
+    if fit_intercept:
+        Ks, Y, Ks_rows, Y_offset = _helper_intercept(Ks, Y)
+
+    n_kernels, n_samples, _ = Ks.shape
+    _, n_targets = Y.shape
+    device = getattr(Ks, "device", None)
+
+    ###########################################################################
+    # Decompose exp(deltas[:, t]) = scales[t] * group_gammas[:, g] and group
+    # targets sharing proportional kernel weights.
+    group_gammas_np, scales_np, inverse_np = _group_deltas(
+        backend.to_numpy(deltas), deltas_tol=deltas_tol)
+    n_groups = group_gammas_np.shape[1]
+
+    group_gammas = backend.asarray_like(group_gammas_np, Ks)
+    scales = backend.asarray_like(scales_np, Ks)
+    Ks_flat = Ks.reshape(n_kernels, n_samples * n_samples)
+
+    ###########################################################################
+    # Diagonalize one grouped kernel at a time and solve its target batches.
+    dual_weights = backend.zeros_like(Ks, shape=(n_samples, n_targets),
+                                      device="cpu")
+    intercept = (backend.copy(backend.to_cpu(Y_offset))
+                 if fit_intercept else None)
+
+    for g, has_pos_scale, target_batches in _iter_group_batches(
+            inverse_np, scales_np, n_groups, n_targets, n_targets_batch,
+            device):
+        K_group = backend.matmul(group_gammas[:, g], Ks_flat).reshape(
+            n_samples, n_samples)
+        eigenvalues, V, min_ev, check_nan = _diagonalize_group_kernel(
+            K_group, method=method, negative_eigenvalues=negative_eigenvalues,
+            has_positive_scale=has_pos_scale)
+        del K_group
+
+        row_mean_proj = (
+            backend.matmul(backend.matmul(group_gammas[:, g], Ks_rows), V)
+            if fit_intercept else None)
+
+        for batch_dev, batch_cpu in target_batches:
+            weights_b, intercept_shift_b = _solve_eigen_ridge_batch(
+                eigenvalues=eigenvalues,
+                V=V,
+                Y_batch=Y[:, batch_dev],
+                scale_batch=_batch_or_skip(scales, batch_dev, 0),
+                alpha_batch=_batch_or_skip(alpha, batch_dev, 0),
+                min_ev=min_ev,
+                check_nan_targets=check_nan,
+                row_mean_proj=row_mean_proj,
+            )
+            dual_weights[:, batch_cpu] = backend.to_cpu(weights_b)
+            if fit_intercept:
+                intercept[batch_cpu] -= backend.to_cpu(intercept_shift_b)
+
+    if fit_intercept:
+        return dual_weights, intercept
+    else:
+        return dual_weights
+
+
+def _validate_eigenvalues_inputs(Ks, Y, deltas, alpha, method,
+                                 negative_eigenvalues, n_targets_batch,
+                                 deltas_tol):
+    """Validate shapes, dtypes, and parameters for the eigenvalues solver."""
+    backend = get_backend()
+
     Ks, Y, deltas, alpha = backend.check_arrays(Ks, Y, deltas, alpha)
     if deltas.ndim == 1:
         deltas = deltas[:, None]
@@ -930,112 +735,349 @@ def solve_weighted_kernel_ridge_eigenvalues(
         raise ValueError("deltas_tol must be >= 0 or None, got %r." %
                          (deltas_tol, ))
 
-    if fit_intercept:
-        Ks, Y, Ks_rows, Y_offset = _helper_intercept(Ks, Y)
+    return Ks, Y, deltas, alpha
 
-    n_kernels, n_samples, _ = Ks.shape
-    _, n_targets = Y.shape
-    device = getattr(Ks, "device", None)
 
-    deltas_np = backend.to_numpy(deltas)
-    group_gammas_np, scales_np, inverse_np = _group_deltas(
-        deltas_np, deltas_tol=deltas_tol)
-    n_groups = group_gammas_np.shape[1]
+def _group_deltas(deltas_np, deltas_tol=None):
+    """Group targets whose kernel weights exp(deltas) are proportional.
 
-    group_gammas = backend.asarray_like(group_gammas_np, Ks)
-    scales = backend.asarray_like(scales_np, Ks)
-    Ks_flat = Ks.reshape(n_kernels, n_samples * n_samples)
+    Decompose ``exp(deltas[:, t]) = scales[t] * group_gammas[:, inverse[t]]``
+    where each column of ``group_gammas`` is non-negative and sums to 1.
+    Targets whose normalized kernel weights agree within ``deltas_tol`` in
+    L-infinity norm are assigned to the same group so that their normalized
+    weighted kernel only needs to be diagonalized once.
 
-    def _has_positive_scale(scale_slice_np):
-        valid = scale_slice_np[~np.isnan(scale_slice_np)]
+    Parameters
+    ----------
+    deltas_np : numpy.ndarray of shape (n_kernels, n_targets)
+        Log kernel weights on CPU.
+    deltas_tol : float >= 0 or None
+        L-infinity tolerance on normalized kernel weights
+        ``exp(deltas) / sum(exp(deltas))`` for merging targets into the same
+        group. If None, uses ``16 * finfo(dtype).eps``. Set to 0 for strict
+        bitwise grouping.
+
+    Returns
+    -------
+    group_gammas : numpy.ndarray of shape (n_kernels, n_groups)
+        Normalized kernel weights for each group (columns sum to 1).
+    scales : numpy.ndarray of shape (n_targets, )
+        Per-target total kernel weight ``sum_i exp(deltas[i, t])``.
+    inverse : numpy.ndarray of shape (n_targets, )
+        Group index in ``[0, n_groups)`` for each target.
+    """
+    if deltas_tol is None:
+        deltas_tol = 16 * np.finfo(deltas_np.dtype).eps
+
+    gammas, scales = _normalize_deltas(deltas_np)
+    group_gammas, inverse = _merge_close_gammas(gammas, deltas_tol=deltas_tol)
+    return group_gammas, scales, inverse
+
+
+def _normalize_deltas(deltas_np):
+    """Decompose exp(deltas_np) into normalized gammas and total scales."""
+    n_kernels, n_targets = deltas_np.shape
+    dtype = deltas_np.dtype
+
+    gammas = np.full((n_kernels, n_targets), 1.0 / n_kernels, dtype=dtype)
+    scales = np.zeros(n_targets, dtype=dtype)
+
+    # Classify columns while keeping NaN > +inf > all-(-inf) > finite precedence.
+    nan_cols = np.any(np.isnan(deltas_np), axis=0)
+    posinf_entries = deltas_np == np.inf
+    posinf_cols = ~nan_cols & np.any(posinf_entries, axis=0)
+    neginf_cols = ~nan_cols & ~posinf_cols & np.all(deltas_np == -np.inf, axis=0)
+    finite_cols = ~(nan_cols | posinf_cols | neginf_cols)
+
+    if np.any(nan_cols):
+        scales[nan_cols] = np.nan
+
+    if np.any(posinf_cols):
+        inf_mask = posinf_entries[:, posinf_cols].astype(dtype)
+        gammas[:, posinf_cols] = (
+            inf_mask / np.sum(inf_mask, axis=0, keepdims=True)
+        ).astype(dtype, copy=False)
+        scales[posinf_cols] = np.inf
+
+    if np.any(finite_cols):
+        d_fin = deltas_np[:, finite_cols]
+        d_max = np.max(d_fin, axis=0, keepdims=True)
+        with np.errstate(over="ignore", under="ignore"):
+            weights = np.exp(d_fin - d_max)
+            weight_sum = np.sum(weights, axis=0, keepdims=True)
+            gammas[:, finite_cols] = (
+                weights / weight_sum
+            ).astype(dtype, copy=False)
+            scales[finite_cols] = np.exp(
+                d_max[0] + np.log(weight_sum[0])
+            ).astype(dtype, copy=False)
+
+    return gammas, scales
+
+
+def _merge_close_gammas(gammas, deltas_tol):
+    """Deduplicate normalized kernel-weight columns within L-inf tolerance."""
+    n_kernels, n_targets = gammas.shape
+    dtype = gammas.dtype
+
+    if n_targets == 1:
+        return gammas, np.zeros(1, dtype=np.int64)
+    if n_kernels == 1:
+        return (
+            np.ones((1, 1), dtype=dtype),
+            np.zeros(n_targets, dtype=np.int64),
+        )
+
+    uniq_gammas_T, uniq_inv, uniq_counts = np.unique(
+        np.ascontiguousarray(gammas.T),
+        axis=0,
+        return_inverse=True,
+        return_counts=True,
+    )
+    uniq_inv = np.reshape(uniq_inv, (-1, ))
+    uniq_gammas = uniq_gammas_T.T
+    n_uniq = uniq_gammas.shape[1]
+    if deltas_tol == 0 or n_uniq == 1:
+        return uniq_gammas.astype(dtype, copy=False), uniq_inv
+
+    # Project onto positive normalized weights (sum = 1). By the triangle
+    # inequality, |w @ x - w @ y| <= ||x - y||_inf, so L-inf neighbors stay
+    # within deltas_tol along the sorted 1D projection.
+    proj_weights = np.sqrt(np.arange(1, n_kernels + 1, dtype=np.float64))
+    proj_weights /= proj_weights.sum()
+    proj = proj_weights @ uniq_gammas.astype(np.float64)
+    order = np.argsort(proj, kind="mergesort")
+    proj_sorted = proj[order]
+    gammas_sorted = uniq_gammas[:, order]
+    proj_tol = float(deltas_tol) * (1.0 + 1e-12)
+
+    cluster_of_uniq = np.empty(n_uniq, dtype=np.int64)
+    rep_projs = []
+    rep_cols = []
+    for pos in range(n_uniq):
+        col = gammas_sorted[:, pos]
+        p_val = proj_sorted[pos]
+        matched = -1
+        for r_id in range(len(rep_projs) - 1, -1, -1):
+            if p_val - rep_projs[r_id] > proj_tol:
+                break
+            if np.max(np.abs(col - rep_cols[r_id])) <= deltas_tol:
+                matched = r_id
+                break
+        if matched == -1:
+            matched = len(rep_projs)
+            rep_projs.append(p_val)
+            rep_cols.append(col)
+        cluster_of_uniq[order[pos]] = matched
+
+    n_groups = len(rep_cols)
+    group_gammas_64 = np.zeros((n_kernels, n_groups), dtype=np.float64)
+    np.add.at(
+        group_gammas_64.T,
+        cluster_of_uniq,
+        uniq_gammas_T.astype(np.float64) * uniq_counts[:, None],
+    )
+    group_gammas_64 /= np.sum(group_gammas_64, axis=0, keepdims=True)
+    return group_gammas_64.astype(dtype, copy=False), cluster_of_uniq[uniq_inv]
+
+
+def _iter_group_batches(inverse_np, scales_np, n_groups, n_targets,
+                        n_targets_batch, device):
+    """Yield (group_index, has_positive_scale, target_batches) per group."""
+    backend = get_backend()
+
+    def _has_positive_scale(scale_slice):
+        valid = scale_slice[~np.isnan(scale_slice)]
         return bool(np.any(valid > 0))
 
-    def _decompose_group_kernel(K_g, has_positive_scale):
-        if method == "eigh":
-            eigenvalues, V = backend.eigh(K_g)
-            U = V
-            Vt = backend.transpose(V)
-        else:
-            U, eigenvalues, Vt = _svd_symmetric_eigen(K_g)
-
-        min_ev = backend.min(eigenvalues)
-        check_nan = False
-        if min_ev < 0:
-            if negative_eigenvalues == "zeros":
-                eigenvalues = backend.copy(eigenvalues)
-                eigenvalues[eigenvalues < 0] = 0
-            elif negative_eigenvalues == "error":
-                if has_positive_scale:
-                    raise RuntimeError(
-                        "Negative eigenvalues. Make sure the kernel is "
-                        "positive semi-definite, increase the regularization "
-                        "alpha, or use another solver.")
-            elif negative_eigenvalues == "nan":
-                check_nan = True
-        return U, eigenvalues, Vt, min_ev, check_nan
-
-    dual_weights = backend.zeros_like(Ks, shape=(n_samples, n_targets),
-                                      device="cpu")
-    intercept = (backend.copy(backend.to_cpu(Y_offset))
-                 if fit_intercept else None)
-
     if n_groups == 1:
-        K_0 = backend.matmul(group_gammas[:, 0], Ks_flat).reshape(
-            n_samples, n_samples)
-        has_pos = _has_positive_scale(scales_np)
-        U, eigenvalues, Vt, min_ev, check_nan = _decompose_group_kernel(
-            K_0, has_pos)
-        del K_0
-        kv = (backend.matmul(backend.matmul(group_gammas[:, 0], Ks_rows),
-                             backend.transpose(Vt))
-              if fit_intercept else None)
         step = n_targets if n_targets_batch is None else n_targets_batch
-        for start in range(0, n_targets, step):
-            batch = slice(start, start + step)
-            weights_batch, intercept_shift = _solve_decomposed_kernel_batch(
-                U, eigenvalues, Vt, min_ev, Y[:, batch],
-                _batch_or_skip(scales, batch, 0),
-                _batch_or_skip(alpha, batch, 0), check_nan, kv=kv)
-            dual_weights[:, batch] = backend.to_cpu(weights_batch)
-            if fit_intercept:
-                intercept[batch] -= backend.to_cpu(intercept_shift)
-    else:
-        order = np.argsort(inverse_np, kind="mergesort")
-        counts = np.bincount(inverse_np, minlength=n_groups)
-        starts = np.concatenate([[0], np.cumsum(counts)])
+        slices = (
+            (slice(start, min(start + step, n_targets)),
+             slice(start, min(start + step, n_targets)))
+            for start in range(0, n_targets, step)
+        )
+        yield 0, _has_positive_scale(scales_np), slices
+        return
 
-        for g in range(n_groups):
-            g_start = int(starts[g])
-            g_end = int(starts[g + 1])
-            K_g = backend.matmul(group_gammas[:, g], Ks_flat).reshape(
-                n_samples, n_samples)
-            has_pos = _has_positive_scale(scales_np[order[g_start:g_end]])
-            U, eigenvalues, Vt, min_ev, check_nan = _decompose_group_kernel(
-                K_g, has_pos)
-            del K_g
-            kv = (backend.matmul(backend.matmul(group_gammas[:, g], Ks_rows),
-                                 backend.transpose(Vt))
-                  if fit_intercept else None)
-            step = ((g_end - g_start)
-                    if n_targets_batch is None else n_targets_batch)
-            for b_start in range(g_start, g_end, step):
-                b_end = min(b_start + step, g_end)
-                b_idx_np = order[b_start:b_end]
-                b_idx_dev = backend.to_gpu(backend.asarray(b_idx_np),
-                                           device=device)
-                b_idx_cpu = backend.to_cpu(b_idx_dev)
-                alpha_b = (alpha[b_idx_dev] if alpha.shape[0] > 1 else alpha)
-                weights_b, intercept_shift_b = _solve_decomposed_kernel_batch(
-                    U, eigenvalues, Vt, min_ev, Y[:, b_idx_dev],
-                    scales[b_idx_dev], alpha_b, check_nan, kv=kv)
-                dual_weights[:, b_idx_cpu] = backend.to_cpu(weights_b)
-                if fit_intercept:
-                    intercept[b_idx_cpu] -= backend.to_cpu(intercept_shift_b)
+    order = np.argsort(inverse_np, kind="mergesort")
+    counts = np.bincount(inverse_np, minlength=n_groups)
+    starts = np.concatenate([[0], np.cumsum(counts)])
 
-    if fit_intercept:
-        return dual_weights, intercept
+    for g in range(n_groups):
+        group_targets = order[int(starts[g]):int(starts[g + 1])]
+        step = (len(group_targets)
+                if n_targets_batch is None else n_targets_batch)
+
+        def _index_batches(targets=group_targets, batch_step=step):
+            for start in range(0, len(targets), batch_step):
+                idx_np = targets[start:start + batch_step]
+                idx_dev = backend.to_gpu(backend.asarray(idx_np), device=device)
+                yield idx_dev, backend.to_cpu(idx_dev)
+
+        yield g, _has_positive_scale(scales_np[group_targets]), _index_batches()
+
+
+def _diagonalize_group_kernel(K_group, method, negative_eigenvalues,
+                              has_positive_scale):
+    """Diagonalize a grouped symmetric kernel and check negative eigenvalues."""
+    backend = get_backend()
+
+    if method == "eigh":
+        eigenvalues, V = backend.eigh(K_group)
     else:
-        return dual_weights
+        eigenvalues, V = _eigh_from_svd(K_group)
+
+    min_ev = backend.min(eigenvalues)
+    check_nan = False
+    if min_ev < 0:
+        if negative_eigenvalues == "zeros":
+            eigenvalues = backend.copy(eigenvalues)
+            eigenvalues[eigenvalues < 0] = 0
+        elif negative_eigenvalues == "error":
+            if has_positive_scale:
+                raise RuntimeError(
+                    "Negative eigenvalues. Make sure the kernel is "
+                    "positive semi-definite, increase the regularization "
+                    "alpha, or use another solver.")
+        elif negative_eigenvalues == "nan":
+            check_nan = True
+
+    return eigenvalues, V, min_ev, check_nan
+
+
+def _eigh_from_svd(K_group):
+    """Compute eigendecomposition (eigenvalues, V) of symmetric K_group via SVD."""
+    backend = get_backend()
+    U, S, Vt = backend.svd(K_group)
+    V_svd = backend.transpose(Vt)
+
+    signs = backend.ones_like(S)
+    signs[backend.sum(U * V_svd, axis=0) < 0] = -1
+    eigenvalues = signs * S
+
+    # Check eigenpair consistency to detect tied +sigma / -sigma SVD mixing.
+    S_np = backend.to_numpy(S)
+    n_samples = K_group.shape[0]
+    eps = np.finfo(S_np.dtype).eps
+    s_max = float(S_np[0]) if S_np.size else 0.0
+    vec_diff = backend.sqrt(
+        backend.sum((U - signs[None, :] * V_svd) ** 2, axis=0))
+    res_tol = 4.0 * np.sqrt(max(n_samples, 1)) * eps * s_max
+    mixed = (S * vec_diff) > res_tol
+
+    if backend.any(mixed):
+        U, eigenvalues = _resolve_tied_svd_subspaces(
+            K_group, U, eigenvalues, S_np, mixed, s_max=s_max, eps=eps)
+
+    return eigenvalues, U
+
+
+def _resolve_tied_svd_subspaces(K_group, U, eigenvalues, S_np, mixed,
+                                s_max, eps):
+    """Diagonalize K_group directly within mixed +/-sigma singular subspaces."""
+    backend = get_backend()
+    U = backend.copy(U)
+    eigenvalues = backend.copy(eigenvalues)
+
+    pos_tol = K_group.shape[0] * eps * s_max
+    gaps = (S_np[:-1] - S_np[1:]) <= (1e-2 * S_np[:-1] + pos_tol)
+    visited = np.zeros(len(S_np), dtype=bool)
+
+    for ii in np.flatnonzero(backend.to_numpy(mixed)):
+        if visited[ii]:
+            continue
+        start = int(ii)
+        while start > 0 and gaps[start - 1]:
+            start -= 1
+        end = int(ii) + 1
+        while end < len(S_np) and gaps[end - 1]:
+            end += 1
+        visited[start:end] = True
+
+        sub = slice(start, end)
+        U_sub = U[:, sub]
+        K_sub = backend.matmul(
+            backend.transpose(U_sub), backend.matmul(K_group, U_sub))
+        K_sub = 0.5 * (K_sub + backend.transpose(K_sub))
+        ev_sub, W = backend.eigh(K_sub)
+        U[:, sub] = backend.matmul(U_sub, W)
+        eigenvalues[sub] = ev_sub
+
+    return U, eigenvalues
+
+
+def _solve_eigen_ridge_batch(eigenvalues, V, Y_batch, scale_batch, alpha_batch,
+                             min_ev, check_nan_targets, row_mean_proj=None):
+    """Solve (scale * V diag(eigenvalues) V^T + alpha I) W = Y for a batch."""
+    backend = get_backend()
+    n_batch = Y_batch.shape[1]
+    if n_batch > 1:
+        if scale_batch.shape[0] == 1:
+            scale_batch = backend.ones_like(
+                scale_batch, shape=(n_batch, )) * scale_batch
+        if alpha_batch.shape[0] == 1:
+            alpha_batch = backend.ones_like(
+                alpha_batch, shape=(n_batch, )) * alpha_batch
+
+    nan_scale = backend.isnan(scale_batch)
+    inf_scale = backend.isinf(scale_batch)
+    safe_scale = scale_batch
+    if backend.any(nan_scale) or backend.any(inf_scale):
+        safe_scale = backend.copy(scale_batch)
+        safe_scale[nan_scale | inf_scale] = 0
+
+    denom = safe_scale[None, :] * eigenvalues[:, None] + alpha_batch[None, :]
+    inv_denom = 1.0 / denom
+    scaled_inv_denom = (
+        safe_scale[None, :] * inv_denom if row_mean_proj is not None else None)
+
+    if backend.any(inf_scale):
+        _apply_infinite_scale_limit(
+            inv_denom, scaled_inv_denom, eigenvalues, alpha_batch, inf_scale)
+
+    VT_Y = backend.matmul(backend.transpose(V), Y_batch)
+    weights_batch = backend.matmul(V, inv_denom * VT_Y)
+    intercept_shift = (
+        backend.matmul(row_mean_proj[None, :], scaled_inv_denom * VT_Y)[0]
+        if row_mean_proj is not None else None)
+
+    nan_targets = nan_scale
+    if check_nan_targets:
+        nan_targets = nan_targets | (
+            (alpha_batch + scale_batch * (min_ev * 2)) < 0)
+    if backend.any(nan_targets):
+        weights_batch[:, nan_targets] = float("nan")
+        if intercept_shift is not None:
+            intercept_shift[nan_targets] = float("nan")
+
+    return weights_batch, intercept_shift
+
+
+def _apply_infinite_scale_limit(inv_denom, scaled_inv_denom, eigenvalues,
+                                alpha_batch, inf_scale):
+    """Apply exact s -> +inf ridgeless limits to spectral filters in place."""
+    backend = get_backend()
+    ev_np = backend.to_numpy(eigenvalues)
+    eps = np.finfo(ev_np.dtype).eps
+    max_abs_ev = float(np.max(np.abs(ev_np))) if ev_np.size else 0.0
+    tol_ev = eigenvalues.shape[0] * eps * max_abs_ev
+    zero_ev = backend.abs(eigenvalues) <= tol_ev
+
+    inf_inv = backend.zeros_like(inv_denom[:, inf_scale])
+    if backend.any(zero_ev):
+        inf_inv[zero_ev, :] = 1.0 / alpha_batch[inf_scale][None, :]
+    inv_denom[:, inf_scale] = inf_inv
+
+    if scaled_inv_denom is not None:
+        zero_ev_np = np.abs(ev_np) <= tol_ev
+        pinv_np = np.where(
+            ~zero_ev_np,
+            1.0 / np.where(~zero_ev_np, ev_np, 1.0),
+            0.0,
+        ).astype(ev_np.dtype, copy=False)
+        pinv_ev = backend.asarray_like(pinv_np, eigenvalues)
+        scaled_inv_denom[:, inf_scale] = pinv_ev[:, None]
 
 
 def _helper_intercept(Ks, Y):
