@@ -97,7 +97,10 @@ def test_solve_weighted_kernel_ridge(solver_name, backend):
     exp_deltas = backend.exp(deltas)
 
     for alpha in backend.asarray_like(backend.logspace(-2, 3, 7), Ks):
-        c2 = solver(Ks, Y, deltas, alpha=alpha, max_iter=3000, tol=1e-6)
+        if "eigenvalues" in solver_name:
+            c2 = solver(Ks, Y, deltas, alpha=alpha)
+        else:
+            c2 = solver(Ks, Y, deltas, alpha=alpha, max_iter=3000, tol=1e-6)
         c2 = backend.to_gpu(c2)
 
         n_targets = Y.shape[1]
@@ -141,8 +144,11 @@ def test_solve_weighted_kernel_ridge_intercept(solver_name, backend):
     decimal = 1 if backend.name in ["torch_cuda", "torch_mps"] else 5
 
     for alpha in backend.asarray_like(backend.logspace(-2, 3, 7), Ks):
-        c2, i2 = solver(Ks, Y, deltas, alpha=alpha, max_iter=100, tol=1e-6,
-                        fit_intercept=True)
+        if "eigenvalues" in solver_name:
+            c2, i2 = solver(Ks, Y, deltas, alpha=alpha, fit_intercept=True)
+        else:
+            c2, i2 = solver(Ks, Y, deltas, alpha=alpha, max_iter=100, tol=1e-6,
+                            fit_intercept=True)
         c2 = backend.to_gpu(c2)
         i2 = backend.to_gpu(i2)
 
@@ -363,3 +369,225 @@ def test_solve_kernel_ridge_eigenvalues_negative_eigenvalues_ignore(backend):
                                  backend.to_numpy(Y))
     decimal = 3 if backend.name == "torch_mps" else 6
     assert_array_almost_equal(w_ignore, w_expected, decimal=decimal)
+
+
+@pytest.mark.parametrize('n_targets_batch', [None, 2])
+@pytest.mark.parametrize('fit_intercept', [False, True])
+@pytest.mark.parametrize('method', ['eigh', 'svd'])
+@pytest.mark.parametrize('deltas_kind', [
+    'shared_1d', 'shared_2d', 'exact_groups', 'proportional_groups', 'unique'
+])
+@pytest.mark.parametrize('vector_alpha', [False, True])
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_weighted_kernel_ridge_eigenvalues_parity(
+        backend, vector_alpha, deltas_kind, method, fit_intercept,
+        n_targets_batch):
+    from himalaya.kernel_ridge import (
+        solve_weighted_kernel_ridge_conjugate_gradient,
+        solve_weighted_kernel_ridge_eigenvalues,
+    )
+    from himalaya.kernel_ridge._solvers import _group_deltas
+
+    backend = set_backend(backend)
+    rng = np.random.RandomState(42)
+    n_samples, n_targets = 24, 9
+    Xs_np = [rng.randn(n_samples, n_feat) for n_feat in (30, 40, 25)]
+    if fit_intercept:
+        for ii, X in enumerate(Xs_np):
+            X += 1.0 + 0.3 * ii
+    Ks_np = np.stack([X @ X.T for X in Xs_np])
+    Y_np = rng.randn(n_samples, n_targets)
+    if fit_intercept:
+        Y_np += -4.5
+
+    n_kernels = len(Xs_np)
+    if deltas_kind == 'shared_1d':
+        deltas_np = np.log(rng.uniform(0.2, 2.0, size=(n_kernels, )))
+    elif deltas_kind == 'shared_2d':
+        deltas_np = np.log(rng.uniform(0.2, 2.0, size=(n_kernels, 1)))
+    elif deltas_kind == 'exact_groups':
+        base = np.log(rng.dirichlet([0.5] * n_kernels, size=3)).T
+        group_ids = np.array([2, 0, 1, 2, 0, 0, 1, 2, 1])
+        deltas_np = base[:, group_ids]
+    elif deltas_kind == 'proportional_groups':
+        base_gammas = rng.dirichlet([0.4] * n_kernels, size=3)
+        per_target_alphas = np.logspace(-1, 3, n_targets)
+        group_ids = np.array([1, 2, 0, 1, 0, 2, 1, 0, 2])
+        deltas_np = (np.log(base_gammas[group_ids].T)
+                     - np.log(per_target_alphas[None, :]))
+        group_gammas, _, _ = _group_deltas(deltas_np)
+        assert group_gammas.shape[1] == 3
+    elif deltas_kind == 'unique':
+        deltas_np = np.log(rng.uniform(0.1, 3.0, size=(n_kernels, n_targets)))
+
+    if vector_alpha:
+        alpha_np = np.logspace(-1, 2, n_targets)
+        alpha = backend.asarray(alpha_np, dtype=backend.float64)
+    else:
+        alpha = 1.5
+
+    Ks = backend.asarray(Ks_np, dtype=backend.float64)
+    Y = backend.asarray(Y_np, dtype=backend.float64)
+    deltas = backend.asarray(deltas_np, dtype=backend.float64)
+
+    res_eig = solve_weighted_kernel_ridge_eigenvalues(
+        Ks, Y, deltas, alpha=alpha, method=method,
+        fit_intercept=fit_intercept, n_targets_batch=n_targets_batch)
+    res_cg = solve_weighted_kernel_ridge_conjugate_gradient(
+        Ks, Y, deltas, alpha=alpha, fit_intercept=fit_intercept,
+        max_iter=3000, tol=1e-7, n_targets_batch=n_targets_batch)
+
+    decimal = 3 if backend.name in ["torch_cuda", "torch_mps"] else 5
+    if fit_intercept:
+        w_eig, i_eig = res_eig
+        w_cg, i_cg = res_cg
+        assert_array_almost_equal(w_eig, w_cg, decimal=decimal)
+        assert_array_almost_equal(i_eig, i_cg, decimal=decimal)
+    else:
+        assert_array_almost_equal(res_eig, res_cg, decimal=decimal)
+
+
+@pytest.mark.parametrize('dtype', ['float32', 'float64'])
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_weighted_kernel_ridge_eigenvalues_float32_float64_grouping(
+        backend, dtype):
+    from himalaya.kernel_ridge import (
+        solve_weighted_kernel_ridge_conjugate_gradient,
+        solve_weighted_kernel_ridge_eigenvalues,
+    )
+    from himalaya.kernel_ridge._solvers import _group_deltas
+
+    if backend == "torch_mps" and dtype == "float64":
+        pytest.skip("torch_mps does not support float64")
+    backend = set_backend(backend)
+
+    rng = np.random.RandomState(7)
+    n_kernels, n_samples, n_targets = 4, 25, 16
+    Xs_np = [rng.randn(n_samples, 30).astype(dtype) for _ in range(n_kernels)]
+    Ks_np = np.stack([X @ X.T for X in Xs_np])
+    Y_np = rng.randn(n_samples, n_targets).astype(dtype)
+
+    # Simulate MultipleKernelRidgeCV random_search deltas = log(gamma) - log(alpha)
+    gammas = rng.dirichlet([0.3] * n_kernels, size=4).astype(dtype)
+    alphas = np.logspace(-2, 4, 8).astype(dtype)
+    g_idx = rng.randint(0, 4, size=n_targets)
+    a_idx = rng.randint(0, 8, size=n_targets)
+    deltas_np = np.log(gammas[g_idx].T) - np.log(alphas[a_idx][None, :])
+
+    # Verify proportional grouping collapses back to <= 4 groups in both float32/64
+    group_gammas, _, _ = _group_deltas(deltas_np)
+    assert group_gammas.shape[1] <= 4
+
+    Ks = backend.asarray(Ks_np, dtype=dtype)
+    Y = backend.asarray(Y_np, dtype=dtype)
+    deltas = backend.asarray(deltas_np, dtype=dtype)
+
+    w_default = solve_weighted_kernel_ridge_eigenvalues(
+        Ks, Y, deltas, alpha=1.0)
+    w_exact_tol = solve_weighted_kernel_ridge_eigenvalues(
+        Ks, Y, deltas, alpha=1.0, deltas_tol=0)
+    w_cg = solve_weighted_kernel_ridge_conjugate_gradient(
+        Ks, Y, deltas, alpha=1.0, max_iter=3000, tol=1e-7)
+
+    decimal = 3 if dtype == "float32" or backend.name == "torch_mps" else 5
+    assert_array_almost_equal(w_default, w_exact_tol, decimal=decimal)
+    assert_array_almost_equal(w_default, w_cg, decimal=decimal)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_weighted_kernel_ridge_eigenvalues_single_kernel_and_extremes(
+        backend):
+    from himalaya.kernel_ridge import solve_weighted_kernel_ridge_eigenvalues
+
+    backend = set_backend(backend)
+    rng = np.random.RandomState(11)
+    n_samples, n_targets = 15, 5
+    X_np = rng.randn(n_samples, 25)
+    Ks_np = (X_np @ X_np.T)[None]
+    Y_np = rng.randn(n_samples, n_targets)
+
+    # Single kernel with distinct delta and alpha per target
+    deltas_np = np.array([[-2.0, -0.5, 0.0, 1.2, 3.0]])
+    alpha_np = np.array([0.5, 1.0, 2.0, 5.0, 10.0])
+
+    Ks = backend.asarray(Ks_np, dtype=backend.float64)
+    Y = backend.asarray(Y_np, dtype=backend.float64)
+    deltas = backend.asarray(deltas_np, dtype=backend.float64)
+    alpha = backend.asarray(alpha_np, dtype=backend.float64)
+
+    w = solve_weighted_kernel_ridge_eigenvalues(Ks, Y, deltas, alpha=alpha)
+    for tt in range(n_targets):
+        K_t = np.exp(deltas_np[0, tt]) * Ks_np[0]
+        ref = scipy.linalg.solve(
+            K_t + alpha_np[tt] * np.eye(n_samples), Y_np[:, tt])
+        assert_array_almost_equal(w[:, tt], ref, decimal=5)
+
+    # Very negative deltas where exp(deltas) underflows to 0: (0 + alpha I) w = Y
+    Ks_32 = backend.asarray(
+        np.concatenate([Ks_np, Ks_np], axis=0), dtype=backend.float32)
+    Y_32 = backend.asarray(Y_np, dtype=backend.float32)
+    underflow_deltas = backend.asarray(
+        np.full((2, n_targets), -200.0, dtype=np.float32))
+    w_zero = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_32, Y_32, underflow_deltas, alpha=2.0)
+    assert np.isfinite(backend.to_numpy(w_zero)).all()
+    assert_array_almost_equal(w_zero, Y_np / 2.0, decimal=5)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_weighted_kernel_ridge_eigenvalues_negative_ev_and_errors(
+        backend):
+    from himalaya.kernel_ridge import solve_weighted_kernel_ridge_eigenvalues
+
+    backend = set_backend(backend)
+    rng = np.random.RandomState(3)
+    n_samples, n_targets = 8, 3
+    X_np = rng.randn(n_samples, 12)
+    K_pos = X_np @ X_np.T
+    # Indefinite symmetric kernel with smallest eigenvalue around -2.0
+    K_indef = K_pos.copy()
+    K_indef -= 3.0 * np.eye(n_samples)
+    Ks = backend.asarray(np.stack([K_indef, K_pos]), dtype=backend.float64)
+    Y = backend.asarray(rng.randn(n_samples, n_targets), dtype=backend.float64)
+    # Put high weight on K_indef so grouped kernel has negative eigenvalues
+    deltas = backend.asarray(
+        np.array([[2.0, 2.0, 0.0], [-5.0, -5.0, 2.0]]), dtype=backend.float64)
+
+    with pytest.raises(RuntimeError, match="Negative eigenvalues"):
+        solve_weighted_kernel_ridge_eigenvalues(
+            Ks, Y, deltas, alpha=1.0, negative_eigenvalues="error")
+
+    w_zeros = solve_weighted_kernel_ridge_eigenvalues(
+        Ks, Y, deltas, alpha=1.0, negative_eigenvalues="zeros")
+    assert np.isfinite(backend.to_numpy(w_zeros)).all()
+
+    # With negative_eigenvalues="nan", small alpha produces NaN for indefinite
+    # targets (0, 1) while PSD target (2) stays finite.
+    alpha_vec = backend.asarray([0.1, 1000.0, 0.1], dtype=backend.float64)
+    w_nan = backend.to_numpy(solve_weighted_kernel_ridge_eigenvalues(
+        Ks, Y, deltas, alpha=alpha_vec, negative_eigenvalues="nan"))
+    assert np.isnan(w_nan[:, 0]).all()
+    assert np.isfinite(w_nan[:, 1]).all()
+    assert np.isfinite(w_nan[:, 2]).all()
+
+    # Parameter validation errors
+    with pytest.raises(ValueError, match="Unknown method"):
+        solve_weighted_kernel_ridge_eigenvalues(Ks, Y, deltas, method="wrong")
+    with pytest.raises(ValueError, match="Unknown negative_eigenvalues"):
+        solve_weighted_kernel_ridge_eigenvalues(
+            Ks, Y, deltas, negative_eigenvalues="wrong")
+    with pytest.raises(ValueError, match="Inconsistent number of kernels"):
+        solve_weighted_kernel_ridge_eigenvalues(
+            Ks, Y, backend.zeros_like(Ks, shape=(3, n_targets)))
+    with pytest.raises(ValueError, match="Inconsistent number of targets"):
+        solve_weighted_kernel_ridge_eigenvalues(
+            Ks, Y, backend.zeros_like(Ks, shape=(2, n_targets + 1)))
+    with pytest.raises(ValueError, match="Inconsistent number of targets"):
+        solve_weighted_kernel_ridge_eigenvalues(
+            Ks, Y, deltas, alpha=backend.ones_like(Y, shape=(n_targets + 1, )))
+    with pytest.raises(ValueError, match="n_targets_batch must be > 0"):
+        solve_weighted_kernel_ridge_eigenvalues(
+            Ks, Y, deltas, n_targets_batch=0)
+    with pytest.raises(ValueError, match="deltas_tol must be >= 0"):
+        solve_weighted_kernel_ridge_eigenvalues(
+            Ks, Y, deltas, deltas_tol=-1.0)
