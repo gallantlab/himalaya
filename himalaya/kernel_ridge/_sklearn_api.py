@@ -235,10 +235,13 @@ class KernelRidge(_BaseKernelRidge):
 
         # ------------------ call the solver
         extra_params = {}
+        # The sigmoid kernel is not positive semi-definite, so its negative
+        # eigenvalues are real and not float32 errors. Keep them, to match
+        # the direct solution (K + alpha * I)^-1 @ Y used by scikit-learn.
         if (self.kernel == "sigmoid" and self.solver_ == "eigenvalues"
                 and (self.solver_params is None
                      or "negative_eigenvalues" not in self.solver_params)):
-            extra_params["negative_eigenvalues"] = "nan"
+            extra_params["negative_eigenvalues"] = "ignore"
         tmp = self._call_solver(K=K, Y=y, alpha=self.alpha,
                                 fit_intercept=self.fit_intercept,
                                 **extra_params)

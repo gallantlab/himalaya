@@ -341,3 +341,25 @@ def test_solve_kernel_ridge_eigenvalues_negative_eigenvalues(backend):
 
     with pytest.raises(ValueError, match="Unknown method"):
         solver(K_psd, Y, alpha=1.0, method="invalid")
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_kernel_ridge_eigenvalues_negative_eigenvalues_ignore(backend):
+    backend = set_backend(backend)
+    Xs, _, Y, _, _ = _create_dataset(backend, intercept=False)
+    n_samples = Y.shape[0]
+    # Rank-5 kernel shifted by -0.5 * I so smallest eigenvalue is exact -0.5
+    K_psd = backend.matmul(Xs[0][:, :5], Xs[0][:, :5].T)
+    eye = backend.asarray_like(np.eye(n_samples), K_psd)
+    K_indef = K_psd - 0.5 * eye
+    solver = KERNEL_RIDGE_SOLVERS["eigenvalues"]
+
+    # "ignore" keeps negative eigenvalues: same as solving (K + alpha I) w = Y,
+    # including for alpha < -2 * min_eig where "nan" returns NaN.
+    alpha = 0.2
+    w_ignore = solver(K_indef, Y, alpha=alpha, negative_eigenvalues="ignore")
+    K_np = backend.to_numpy(K_indef)
+    w_expected = np.linalg.solve(K_np + alpha * np.eye(n_samples),
+                                 backend.to_numpy(Y))
+    decimal = 3 if backend.name == "torch_mps" else 6
+    assert_array_almost_equal(w_ignore, w_expected, decimal=decimal)
