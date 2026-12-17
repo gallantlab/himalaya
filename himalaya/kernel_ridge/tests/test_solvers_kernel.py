@@ -651,26 +651,54 @@ def test_solve_weighted_kernel_ridge_eigenvalues_review_regressions(backend):
 
     # 1. float32 kernels/targets with float64 numpy alpha array (torch matmul
     #    dtype-mismatch regression).
-    Ks_32 = backend.asarray(Ks_64_np, dtype=backend.float32)
-    Y_32 = backend.asarray(Y_64_np, dtype=backend.float32)
+    from sklearn.preprocessing import KernelCenterer
+    Ks_32_np = Ks_64_np.astype(np.float32)
+    Y_32_np = Y_64_np.astype(np.float32)
+    Ks_32 = backend.asarray(Ks_32_np, dtype=backend.float32)
+    Y_32 = backend.asarray(Y_32_np, dtype=backend.float32)
     deltas_finite_np = rng.randn(2, n_targets).astype(np.float32)
     deltas_32 = backend.asarray(deltas_finite_np, dtype=backend.float32)
-    alpha_64_np = np.logspace(-1, 2, n_targets)  # float64 numpy array
+    alpha_64_np = np.logspace(0, 2, n_targets)  # float64 numpy array
 
     w_32, i_32 = solve_weighted_kernel_ridge_eigenvalues(
         Ks_32, Y_32, deltas_32, alpha=alpha_64_np, fit_intercept=True)
     w_cg, i_cg = solve_weighted_kernel_ridge_conjugate_gradient(
         Ks_32, Y_32, deltas_32, alpha=alpha_64_np, fit_intercept=True,
         max_iter=3000, tol=1e-6)
-    assert_array_almost_equal(w_32, w_cg, decimal=3)
-    assert_array_almost_equal(i_32, i_cg, decimal=2)
-    Ks_rows_32 = Ks_64_np.astype(np.float32).mean(1)
+    assert_array_almost_equal(w_32, w_cg, decimal=4)
+    assert_array_almost_equal(i_32, i_cg, decimal=3)
+
+    Ks_rows_32 = Ks_32_np.mean(1)
+    w_32_np = backend.to_numpy(w_32)
+    i_32_np = backend.to_numpy(i_32)
+    exp_d_32 = np.exp(deltas_finite_np)
     i_direct_32 = (
-        Y_64_np.astype(np.float32).mean(0)
-        - ((Ks_rows_32 @ backend.to_numpy(w_32))
-           * np.exp(deltas_finite_np)).sum(0)
+        Y_32_np.mean(0) - ((Ks_rows_32 @ w_32_np) * exp_d_32).sum(0))
+    assert_array_almost_equal(i_32_np, i_direct_32, decimal=4)
+
+    K_weighted_32 = np.einsum("kij,kt->tij", Ks_32_np, exp_d_32)
+    pred_32 = np.einsum("tij,jt->it", K_weighted_32, w_32_np) + i_32_np
+    pred_cg = (
+        np.einsum("tij,jt->it", K_weighted_32, backend.to_numpy(w_cg))
+        + backend.to_numpy(i_cg)
     )
-    assert_array_almost_equal(i_32, i_direct_32, decimal=4)
+    assert_array_almost_equal(pred_32, pred_cg, decimal=3)
+
+    pred_direct = np.empty_like(Y_64_np)
+    Y_mean_64 = Y_64_np.mean(0)
+    for tt in range(n_targets):
+        K_t = (np.exp(deltas_finite_np[0, tt].astype(np.float64)) * Ks_64_np[0]
+               + np.exp(deltas_finite_np[1, tt].astype(np.float64))
+               * Ks_64_np[1])
+        kc = KernelCenterer()
+        K_tc = kc.fit_transform(K_t)
+        w_t = scipy.linalg.solve(
+            K_tc + alpha_64_np[tt] * np.eye(n_samples),
+            Y_64_np[:, tt] - Y_mean_64[tt],
+        )
+        i_t = Y_mean_64[tt] - kc.K_fit_rows_ @ w_t
+        pred_direct[:, tt] = K_t @ w_t + i_t
+    assert_array_almost_equal(pred_32, pred_direct, decimal=3)
 
     # 2. Non-finite deltas: +inf, -inf, and NaN with fit_intercept=True.
     #    Target 0: [+inf, 0] -> infinite weight on Ks[0] only (NOT Y / alpha).
@@ -696,8 +724,6 @@ def test_solve_weighted_kernel_ridge_eigenvalues_review_regressions(backend):
     assert np.isnan(i_nf_np[3])
 
     # Analytical ridgeless limit reference in float64 for targets 0 and 1
-    from sklearn.preprocessing import KernelCenterer
-    Y_mean_64 = Y_64_np.mean(0)
     Y_cent_64 = Y_64_np - Y_mean_64
     for col, k_idx in [(0, 0), (1, 1)]:
         kc = KernelCenterer()
