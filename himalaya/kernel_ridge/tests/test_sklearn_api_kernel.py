@@ -879,3 +879,31 @@ def test_weighted_kernel_ridge_sample_weight_basic(backend):
                           backend.to_numpy(pred_with_weight))
     
     print("WeightedKernelRidge sample weight functionality verified!")
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_kernel_ridge_sigmoid_strongly_indefinite(backend):
+    # The sigmoid kernel is not positive semi-definite. With few features, its
+    # most negative eigenvalue is far below -alpha / 2. The eigenvalues solver
+    # should still return the finite solution (K + alpha * I)^-1 @ Y, as
+    # scikit-learn does, instead of NaN dual coefficients.
+    backend = set_backend(backend)
+    rng = np.random.RandomState(0)
+    X = backend.asarray(rng.randn(50, 5), backend.float64)
+    Y = backend.asarray(rng.randn(50, 3), backend.float64)
+    alpha = 1.0
+
+    model = KernelRidge(alpha=alpha, kernel="sigmoid")
+    K = backend.to_numpy(model._get_kernel(X))
+    # precondition: the kernel is indefinite enough to reach the NaN branch
+    assert np.linalg.eigvalsh(K)[0] < -2 * alpha
+
+    model.fit(X, Y)
+    dual_coef = backend.to_numpy(model.dual_coef_)
+    assert np.all(np.isfinite(dual_coef))
+
+    reference = sklearn.kernel_ridge.KernelRidge(alpha=alpha, kernel="sigmoid")
+    reference.fit(backend.to_numpy(X), backend.to_numpy(Y))
+    assert_array_almost_equal(dual_coef, reference.dual_coef_, decimal=5)
+    assert_array_almost_equal(model.predict(X), reference.predict(
+        backend.to_numpy(X)), decimal=5)

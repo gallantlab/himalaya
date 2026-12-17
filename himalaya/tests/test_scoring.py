@@ -259,3 +259,32 @@ def test_large_3d_squared_error_sum(backend, dtype_str):
     assert_array_almost_equal(r2_large, r2_ref, decimal=5)
     assert_array_almost_equal(r2_large[:, 0],
                               backend.zeros_like(r2_large[:, 0]))
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_large_3d_squared_error_sum_dtype_and_broadcast(backend):
+    # The buffered path of _squared_error_sum (CPU, 3D y_pred,
+    # n_samples * n_targets >= 65536) builds its buffer from y_true's dtype.
+    # check_arrays casts y_pred to y_true's dtype first, so the buffer always
+    # matches y_pred. A broadcastable y_true of shape (n_samples, 1) must give
+    # the same result as the plain formula.
+    import numpy as np
+    backend = set_backend(backend)
+    rng = np.random.RandomState(0)
+    n_samples, n_targets = 64, 1024
+    y_pred_np = rng.randn(3, n_samples, n_targets)
+
+    # mixed precision: y_true float32, y_pred float64
+    y_true_np = rng.randn(n_samples, n_targets).astype(np.float32)
+    y_pred_cast = y_pred_np.astype(np.float32).astype(np.float64)
+    ref = -((y_true_np - y_pred_cast) ** 2).sum(1) / n_samples
+    l2 = l2_neg_loss(backend.asarray(y_true_np),
+                     backend.asarray(y_pred_np, dtype=backend.float64))
+    assert_array_almost_equal(l2, ref, decimal=3)
+
+    # broadcastable y_true of shape (n_samples, 1)
+    y_true_col = rng.randn(n_samples, 1)
+    ref = -((y_true_col - y_pred_np) ** 2).sum(1) / n_samples
+    l2 = l2_neg_loss(backend.asarray(y_true_col, dtype=backend.float64),
+                     backend.asarray(y_pred_np, dtype=backend.float64))
+    assert_array_almost_equal(l2, ref, decimal=8)
