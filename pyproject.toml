@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "himalaya"
 dynamic = ["version"]
 description = "Multiple-target machine learning"
-readme = {file = "README.rst", content-type = "text/x-rst"}
+readme = {file = "README.md", content-type = "text/markdown"}
 requires-python = ">=3.10"
 license = "BSD-3-Clause"
 license-files = ["LICENSE.md"]
@@ -51,6 +51,7 @@ test = [
 ]
 doc = [
   "matplotlib",
+  "myst-parser",
   "numpydoc",
   "sphinx",
   "sphinx_gallery",

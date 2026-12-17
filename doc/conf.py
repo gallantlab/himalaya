@@ -31,6 +31,7 @@ from sphinx_gallery.sorting import FileNameSortKey
 # extensions coming with Sphinx (named 'sphinx.ext.*') or your custom
 # ones.
 extensions = [
+    'myst_parser',
     'sphinx.ext.autodoc',
     'sphinx.ext.autosummary',
     'numpydoc',
@@ -41,6 +42,8 @@ extensions = [
     'sphinx_gallery.gen_gallery',
     'sphinxcontrib.mermaid',
 ]
+
+myst_heading_anchors = 3
 
 # generate autosummary even if no references
 autosummary_generate = True
@@ -68,7 +71,7 @@ templates_path = ['static']
 # You can specify multiple suffix as a list of string:
 #
 # source_suffix = ['.rst', '.md']
-source_suffix = '.rst'
+source_suffix = ['.rst', '.md']
 
 # The main toctree document.
 main_doc = 'index'
