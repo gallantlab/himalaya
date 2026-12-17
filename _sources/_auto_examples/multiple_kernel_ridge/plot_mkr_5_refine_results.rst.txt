@@ -159,7 +159,7 @@ and refine it with hyperparameter gradient descent.
 
  .. code-block:: none
 
-    [                              ] 0% | 0.00 sec | 5 random sampling with cv |     [......                        ] 20% | 1.08 sec | 5 random sampling with cv | 0.93 it/s, ETA: 00:00:04    [............                  ] 40% | 1.90 sec | 5 random sampling with cv | 1.05 it/s, ETA: 00:00:02    [..................            ] 60% | 3.01 sec | 5 random sampling with cv | 1.00 it/s, ETA: 00:00:02    [........................      ] 80% | 4.16 sec | 5 random sampling with cv | 0.96 it/s, ETA: 00:00:01    [..............................] 100% | 5.08 sec | 5 random sampling with cv | 0.98 it/s, ETA: 00:00:00
+    [                              ] 0% | 0.00 sec | 5 random sampling with cv |     [......                        ] 20% | 1.19 sec | 5 random sampling with cv | 0.84 it/s, ETA: 00:00:04    [............                  ] 40% | 2.24 sec | 5 random sampling with cv | 0.89 it/s, ETA: 00:00:03    [..................            ] 60% | 2.89 sec | 5 random sampling with cv | 1.04 it/s, ETA: 00:00:01    [........................      ] 80% | 4.11 sec | 5 random sampling with cv | 0.97 it/s, ETA: 00:00:01    [..............................] 100% | 4.60 sec | 5 random sampling with cv | 1.09 it/s, ETA: 00:00:00
 
 
 .. raw:: html
@@ -1948,7 +1948,7 @@ Use the random-search to initialize the gradient-descent
 
  .. code-block:: none
 
-    [                              ] 0% | 0.00 sec | hypergradient_direct |     [                              ] 0% | 0.00 sec | hypergradient_direct |     [...                           ] 10% | 0.34 sec | hypergradient_direct | 2.98 it/s, ETA: 00:00:03    [......                        ] 20% | 0.57 sec | hypergradient_direct | 3.49 it/s, ETA: 00:00:02    [.........                     ] 30% | 0.81 sec | hypergradient_direct | 3.69 it/s, ETA: 00:00:01    [............                  ] 40% | 1.07 sec | hypergradient_direct | 3.73 it/s, ETA: 00:00:01    [...............               ] 50% | 1.32 sec | hypergradient_direct | 3.78 it/s, ETA: 00:00:01    [..................            ] 60% | 1.56 sec | hypergradient_direct | 3.84 it/s, ETA: 00:00:01    [.....................         ] 70% | 1.80 sec | hypergradient_direct | 3.90 it/s, ETA: 00:00:00    [........................      ] 80% | 2.05 sec | hypergradient_direct | 3.91 it/s, ETA: 00:00:00    [...........................   ] 90% | 2.28 sec | hypergradient_direct | 3.95 it/s, ETA: 00:00:00    [..............................] 100% | 2.54 sec | hypergradient_direct | 3.94 it/s, ETA: 00:00:00
+    [                              ] 0% | 0.00 sec | hypergradient_direct |     [                              ] 0% | 0.00 sec | hypergradient_direct |     [...                           ] 10% | 0.35 sec | hypergradient_direct | 2.86 it/s, ETA: 00:00:03    [......                        ] 20% | 0.58 sec | hypergradient_direct | 3.42 it/s, ETA: 00:00:02    [.........                     ] 30% | 0.82 sec | hypergradient_direct | 3.67 it/s, ETA: 00:00:01    [............                  ] 40% | 1.05 sec | hypergradient_direct | 3.82 it/s, ETA: 00:00:01    [...............               ] 50% | 1.27 sec | hypergradient_direct | 3.93 it/s, ETA: 00:00:01    [..................            ] 60% | 1.51 sec | hypergradient_direct | 3.99 it/s, ETA: 00:00:01    [.....................         ] 70% | 1.74 sec | hypergradient_direct | 4.02 it/s, ETA: 00:00:00    [........................      ] 80% | 1.98 sec | hypergradient_direct | 4.05 it/s, ETA: 00:00:00    [...........................   ] 90% | 2.21 sec | hypergradient_direct | 4.07 it/s, ETA: 00:00:00    [..............................] 100% | 2.47 sec | hypergradient_direct | 4.05 it/s, ETA: 00:00:00
 
 
 .. raw:: html
@@ -3733,7 +3733,7 @@ Compute predictions on a test set
 
 .. rst-class:: sphx-glr-timing
 
-   **Total running time of the script:** (0 minutes 7.951 seconds)
+   **Total running time of the script:** (0 minutes 7.335 seconds)
 
 
 .. _sphx_glr_download__auto_examples_multiple_kernel_ridge_plot_mkr_5_refine_results.py:

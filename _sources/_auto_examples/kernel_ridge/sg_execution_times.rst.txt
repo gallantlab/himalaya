@@ -6,7 +6,7 @@
 
 Computation times
 =================
-**00:00.095** total execution time for 3 files **from _auto_examples/kernel_ridge**:
+**00:00.055** total execution time for 3 files **from _auto_examples/kernel_ridge**:
 
 .. container::
 
@@ -33,11 +33,11 @@ Computation times
      - Time
      - Mem (MB)
    * - :ref:`sphx_glr__auto_examples_kernel_ridge_plot_kernel_ridge_cv.py` (``plot_kernel_ridge_cv.py``)
-     - 00:00.076
+     - 00:00.037
      - 0.0
    * - :ref:`sphx_glr__auto_examples_kernel_ridge_plot_kernel_ridge.py` (``plot_kernel_ridge.py``)
      - 00:00.012
      - 0.0
    * - :ref:`sphx_glr__auto_examples_kernel_ridge_plot_model_on_gpu.py.py` (``plot_model_on_gpu.py.py``)
-     - 00:00.007
+     - 00:00.006
      - 0.0

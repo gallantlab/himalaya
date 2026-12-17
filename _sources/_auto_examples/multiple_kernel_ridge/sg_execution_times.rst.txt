@@ -6,7 +6,7 @@
 
 Computation times
 =================
-**04:18.234** total execution time for 6 files **from _auto_examples/multiple_kernel_ridge**:
+**04:08.747** total execution time for 6 files **from _auto_examples/multiple_kernel_ridge**:
 
 .. container::
 
@@ -33,20 +33,20 @@ Computation times
      - Time
      - Mem (MB)
    * - :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_1_sklearn_api.py` (``plot_mkr_1_sklearn_api.py``)
-     - 01:35.704
+     - 01:33.986
      - 0.0
    * - :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_0_random_search.py` (``plot_mkr_0_random_search.py``)
-     - 01:18.984
+     - 01:17.288
      - 0.0
    * - :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_3_path.py` (``plot_mkr_3_path.py``)
-     - 00:46.210
+     - 00:40.725
      - 0.0
    * - :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_2_solvers.py` (``plot_mkr_2_solvers.py``)
-     - 00:27.460
+     - 00:27.670
      - 0.0
    * - :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_5_refine_results.py` (``plot_mkr_5_refine_results.py``)
-     - 00:07.951
+     - 00:07.335
      - 0.0
    * - :ref:`sphx_glr__auto_examples_multiple_kernel_ridge_plot_mkr_4_refit_from_deltas.py` (``plot_mkr_4_refit_from_deltas.py``)
-     - 00:01.924
+     - 00:01.743
      - 0.0
