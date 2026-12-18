@@ -690,12 +690,43 @@ def test_solve_multiple_kernel_ridge_random_search_cholesky_and_order2(
                 Ks_60, Y60, n_iter=g60, alphas=alphas_o2, cv=3,
                 fit_intercept=fi, return_weights="dual",
                 diagonalize_method="eigh", progress_bar=False)
-            res_o1 = solve_multiple_kernel_ridge_random_search(
+            res_o1_batched = solve_multiple_kernel_ridge_random_search(
                 Ks_60, Y60, n_iter=g60, alphas=alphas_o2, cv=3,
                 fit_intercept=fi, return_weights="dual", n_alphas_batch=2,
                 diagonalize_method="eigh", progress_bar=False)
-            _check_close(res_o2[2], res_o1[2])
-            _check_close(res_o2[1], res_o1[1])
+            res_o1_small = solve_multiple_kernel_ridge_random_search(
+                Ks_60, Y60[:, :8], n_iter=g60, alphas=alphas_o2, cv=3,
+                fit_intercept=fi, return_weights="dual",
+                diagonalize_method="eigh", progress_bar=False)
+            _check_close(res_o2[2], res_o1_batched[2])
+            _check_close(res_o2[1], res_o1_batched[1])
+            _check_close(res_o2[2][:, :8], res_o1_small[2])
+            _check_close(res_o2[1][:, :8], res_o1_small[1])
+
+    # Multi-batch Cauchy-SVD compression + streamed Order-2 / Order-1
+    alphas_mb = backend.asarray_like(backend.logspace(-1, 12, 20), Ks_60)
+    res_mb_ref = solve_multiple_kernel_ridge_random_search(
+        Ks_60, Y60, n_iter=g60, alphas=alphas_mb, cv=3,
+        fit_intercept=True, return_weights="dual",
+        diagonalize_method="eigh", progress_bar=False)
+    res_mb_o2 = solve_multiple_kernel_ridge_random_search(
+        Ks_60, Y60, n_iter=g60, alphas=alphas_mb, cv=3,
+        fit_intercept=True, return_weights="dual", n_alphas_batch=10,
+        diagonalize_method="eigh", progress_bar=False)
+    res_mb_ycpu = solve_multiple_kernel_ridge_random_search(
+        Ks_60, Y60, n_iter=g60, alphas=alphas_mb, cv=3,
+        fit_intercept=True, return_weights="dual", n_alphas_batch=10,
+        Y_in_cpu=True, diagonalize_method="eigh", progress_bar=False)
+    res_mb_o1_small = solve_multiple_kernel_ridge_random_search(
+        Ks_60, Y60[:, :8], n_iter=g60, alphas=alphas_mb, cv=3,
+        fit_intercept=True, return_weights="dual", n_alphas_batch=10,
+        diagonalize_method="eigh", progress_bar=False)
+    _check_close(res_mb_o2[2], res_mb_ref[2])
+    _check_close(res_mb_o2[1], res_mb_ref[1])
+    _check_close(res_mb_ycpu[2], res_mb_ref[2])
+    _check_close(res_mb_ycpu[1], res_mb_ref[1])
+    _check_close(res_mb_o1_small[2], res_mb_ref[2][:, :8])
+    _check_close(res_mb_o1_small[1], res_mb_ref[1][:, :8])
 
     # Overflow fallback inside _score_tiles_from_direct_operators
     _, _, cv_ov = solve_multiple_kernel_ridge_random_search(
@@ -703,3 +734,128 @@ def test_solve_multiple_kernel_ridge_random_search_cholesky_and_order2(
         n_iter=g60[:1], alphas=backend.asarray_like([1.0, 10.0], Ks_60),
         cv=3, diagonalize_method="cholesky", progress_bar=False)
     assert cv_ov.shape == (1, 4)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_cholesky_cv_n_alphas_batch_streams_single_operator(
+        backend, monkeypatch):
+    import himalaya.kernel_ridge._random_search as rs_mod
+
+    backend = set_backend(backend)
+    rng = np.random.RandomState(11)
+    X = backend.asarray(rng.randn(48, 30), dtype=backend.float32)
+    Ks = backend.stack([X @ X.T, X[:, :15] @ X[:, :15].T])
+    Y = backend.asarray(rng.randn(48, 6), dtype=backend.float32)
+    gammas = backend.asarray([[0.7, 0.3], [0.2, 0.8]], dtype=backend.float32)
+    alphas = backend.asarray_like(backend.logspace(-2, 16, 11), Ks)
+
+    orig_score = rs_mod._score_tiles_from_direct_operators
+    recorded = []
+
+    def _wrapped_score(*args, **kwargs):
+        specs = kwargs["direct_specs"] if "direct_specs" in kwargs else args[0]
+        recorded.append((len(specs), specs[0][1].shape[0]))
+        return orig_score(*args, **kwargs)
+
+    monkeypatch.setattr(
+        rs_mod, "_score_tiles_from_direct_operators", _wrapped_score)
+
+    n_test_max = 16
+    for fit_intercept in (False, True):
+        recorded.clear()
+        res_batched = solve_multiple_kernel_ridge_random_search(
+            Ks, Y, n_iter=gammas, alphas=alphas, cv=3,
+            fit_intercept=fit_intercept, return_weights="dual",
+            n_alphas_batch=3, diagonalize_method="cholesky",
+            progress_bar=False)
+        assert len(recorded) == 2 * 3 * 4
+        assert all(n_specs == 1 for n_specs, _ in recorded)
+        assert all(h_rows <= 3 * n_test_max for _, h_rows in recorded)
+
+        res_unbatched = solve_multiple_kernel_ridge_random_search(
+            Ks, Y, n_iter=gammas, alphas=alphas, cv=3,
+            fit_intercept=fit_intercept, return_weights="dual",
+            n_alphas_batch=None, diagonalize_method="cholesky",
+            progress_bar=False)
+        res_eigh = solve_multiple_kernel_ridge_random_search(
+            Ks, Y, n_iter=gammas, alphas=alphas, cv=3,
+            fit_intercept=fit_intercept, return_weights="dual",
+            diagonalize_method="eigh", progress_bar=False)
+        for ref in (res_unbatched, res_eigh):
+            for idx in (0, 1, 2) + ((3, ) if fit_intercept else ()):
+                np.testing.assert_allclose(
+                    backend.to_numpy(res_batched[idx]),
+                    backend.to_numpy(ref[idx]),
+                    rtol=2e-4, atol=2e-4)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_cholesky_cv_small_alphas_match_eigh_without_frobenius_floor(backend):
+    backend = set_backend(backend)
+    rng = np.random.RandomState(7)
+
+    # (a) Strictly SPD spiked kernel (fit_intercept=False) where
+    # 0 < alpha < 2 * eps * ||Ktrain||_F must still be kept, not scored -1e5.
+    n_samples = 120
+    Q, _ = np.linalg.qr(rng.randn(n_samples, 21))
+    K0_np = (1000.0 * np.outer(Q[:, 0], Q[:, 0])
+             + Q[:, 1:] @ Q[:, 1:].T
+             + 5e-5 * np.eye(n_samples))
+    K1_np = 10.0 * np.eye(n_samples)
+    Ks_a = backend.stack([
+        backend.asarray(K0_np, dtype=backend.float32),
+        backend.asarray(K1_np, dtype=backend.float32),
+    ])
+    Y_a = backend.asarray(
+        Q[:, 1:5] @ rng.randn(4, 3) + 0.05 * Q[:, :1],
+        dtype=backend.float32)
+    gammas_a = backend.asarray([[1.0, 0.0], [0.5, 0.5]], dtype=backend.float32)
+    alphas_a = backend.asarray(
+        [1e-5, 5e-5, 1e-4, 1e-2, 1.0], dtype=backend.float32)
+
+    res_a_chol = solve_multiple_kernel_ridge_random_search(
+        Ks_a, Y_a, n_iter=gammas_a, alphas=alphas_a, cv=3,
+        fit_intercept=False, return_weights="dual",
+        diagonalize_method="cholesky", return_alphas=True, progress_bar=False)
+    res_a_eigh = solve_multiple_kernel_ridge_random_search(
+        Ks_a, Y_a, n_iter=gammas_a, alphas=alphas_a, cv=3,
+        fit_intercept=False, return_weights="dual",
+        diagonalize_method="eigh", return_alphas=True, progress_bar=False)
+    assert np.all(backend.to_numpy(res_a_chol[2]) > -1e4)
+    np.testing.assert_allclose(
+        backend.to_numpy(res_a_chol[3]), 1e-5, rtol=1e-5, atol=1e-7)
+    np.testing.assert_allclose(
+        backend.to_numpy(res_a_chol[2]),
+        backend.to_numpy(res_a_eigh[2]), rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(
+        backend.to_numpy(res_a_chol[0]),
+        backend.to_numpy(res_a_eigh[0]), rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(
+        backend.to_numpy(res_a_chol[1]),
+        backend.to_numpy(res_a_eigh[1]), rtol=2e-3, atol=2e-3)
+
+    # (b) Centered near-identity kernel (fit_intercept=True) where centered
+    # ||Ktrain||_F is large and 2 * eps * ||Ktrain||_F > all alphas_b.
+    Z = rng.randn(n_samples, 10)
+    K_eye_np = 200.0 * np.eye(n_samples) + Z @ Z.T
+    Ks_b = backend.stack([
+        backend.asarray(K_eye_np, dtype=backend.float32),
+        backend.asarray(K1_np, dtype=backend.float32),
+    ])
+    Y_b = backend.asarray(
+        Z @ rng.randn(10, 3) + 1.5, dtype=backend.float32)
+    alphas_b = backend.asarray([1e-4, 3e-4], dtype=backend.float32)
+
+    res_b_chol = solve_multiple_kernel_ridge_random_search(
+        Ks_b, Y_b, n_iter=gammas_a, alphas=alphas_b, cv=3,
+        fit_intercept=True, return_weights="dual",
+        diagonalize_method="cholesky", progress_bar=False)
+    res_b_eigh = solve_multiple_kernel_ridge_random_search(
+        Ks_b, Y_b, n_iter=gammas_a, alphas=alphas_b, cv=3,
+        fit_intercept=True, return_weights="dual",
+        diagonalize_method="eigh", progress_bar=False)
+    assert np.all(backend.to_numpy(res_b_chol[2]) > -1e4)
+    for idx in (2, 0, 1, 3):
+        np.testing.assert_allclose(
+            backend.to_numpy(res_b_chol[idx]),
+            backend.to_numpy(res_b_eigh[idx]), rtol=1e-4, atol=1e-4)
