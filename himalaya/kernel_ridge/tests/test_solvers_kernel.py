@@ -300,8 +300,9 @@ def test_solve_kernel_ridge_eigenvalues_scalar_alpha(backend, many_targets):
     assert_array_almost_equal(w_scalar, w_vec)
 
 
+@pytest.mark.parametrize('method', ['eigh', 'svd'])
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
-def test_solve_kernel_ridge_eigenvalues_negative_eigenvalues(backend):
+def test_solve_kernel_ridge_eigenvalues_negative_eigenvalues(backend, method):
     backend = set_backend(backend)
     Xs, _, Y, _, _ = _create_dataset(backend, intercept=False)
     n_samples = Y.shape[0]
@@ -315,7 +316,8 @@ def test_solve_kernel_ridge_eigenvalues_negative_eigenvalues(backend):
     # at alpha=0.5001, unclipped 1/(0.5001 - 0.5) = 10000 would blow up, whereas
     # clipped 1/(0.5001 + 0) matches K_psd with eigenvalues shifted by -0.5 -> clipped.
     alpha = 0.5001
-    w_clipped = solver(K_indef, Y, alpha=alpha, negative_eigenvalues="zeros")
+    w_clipped = solver(
+        K_indef, Y, alpha=alpha, method=method, negative_eigenvalues="zeros")
     evals_np, evecs_np = scipy.linalg.eigh(backend.to_numpy(K_indef))
     evals_clipped = np.clip(evals_np, 0.0, None)
     w_expected = (
@@ -327,30 +329,37 @@ def test_solve_kernel_ridge_eigenvalues_negative_eigenvalues(backend):
 
     # 2) negative_eigenvalues="nan": returns NaN only for targets with alpha < -2*min_eig (1.0)
     w_nan_all, i_nan_all = solver(
-        K_indef, Y, alpha=0.2, fit_intercept=True, negative_eigenvalues="nan")
+        K_indef, Y, alpha=0.2, method=method, fit_intercept=True,
+        negative_eigenvalues="nan")
     assert np.all(np.isnan(backend.to_numpy(w_nan_all)))
     assert np.all(np.isnan(backend.to_numpy(i_nan_all)))
 
     alpha_mixed = backend.asarray_like([0.2, 2.0, 5.0], K_indef)
     w_nan_mixed = solver(
-        K_indef, Y, alpha=alpha_mixed, negative_eigenvalues="nan")
+        K_indef, Y, alpha=alpha_mixed, method=method,
+        negative_eigenvalues="nan")
     w_nan_np = backend.to_numpy(w_nan_mixed)
     assert np.all(np.isnan(w_nan_np[:, 0]))
     assert not np.any(np.isnan(w_nan_np[:, 1:]))
 
     # 3) negative_eigenvalues="error" and invalid options
     with pytest.raises(RuntimeError, match="Negative eigenvalues"):
-        solver(K_indef, Y, alpha=2.0, negative_eigenvalues="error")
+        solver(
+            K_indef, Y, alpha=2.0, method=method, negative_eigenvalues="error")
 
     with pytest.raises(ValueError, match="Unknown negative_eigenvalues"):
-        solver(K_indef, Y, alpha=2.0, negative_eigenvalues="invalid")
+        solver(
+            K_indef, Y, alpha=2.0, method=method,
+            negative_eigenvalues="invalid")
 
     with pytest.raises(ValueError, match="Unknown method"):
         solver(K_psd, Y, alpha=1.0, method="invalid")
 
 
+@pytest.mark.parametrize('method', ['eigh', 'svd'])
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
-def test_solve_kernel_ridge_eigenvalues_negative_eigenvalues_ignore(backend):
+def test_solve_kernel_ridge_eigenvalues_negative_eigenvalues_ignore(
+        backend, method):
     backend = set_backend(backend)
     Xs, _, Y, _, _ = _create_dataset(backend, intercept=False)
     n_samples = Y.shape[0]
@@ -363,7 +372,8 @@ def test_solve_kernel_ridge_eigenvalues_negative_eigenvalues_ignore(backend):
     # "ignore" keeps negative eigenvalues: same as solving (K + alpha I) w = Y,
     # including for alpha < -2 * min_eig where "nan" returns NaN.
     alpha = 0.2
-    w_ignore = solver(K_indef, Y, alpha=alpha, negative_eigenvalues="ignore")
+    w_ignore = solver(
+        K_indef, Y, alpha=alpha, method=method, negative_eigenvalues="ignore")
     K_np = backend.to_numpy(K_indef)
     w_expected = np.linalg.solve(K_np + alpha * np.eye(n_samples),
                                  backend.to_numpy(Y))
@@ -699,6 +709,28 @@ def test_solve_weighted_kernel_ridge_eigenvalues_negative_eigenvalues(
             K_t, Y_np[:, tt], alpha_vec_np[tt])
         assert_array_almost_equal(w_nan_fi_np[:, tt], w_ref_fi, decimal=dec5)
         assert_array_almost_equal(i_nan_fi_np[tt], i_ref_fi, decimal=dec_i)
+
+    # negative_eigenvalues="ignore" (fit_intercept=False & True): keeps
+    # negative eigenvalues for all targets, matching direct (K + alpha I)^-1 Y
+    # even when alpha < -2 * min_ev (target 0).
+    w_ign = backend.to_numpy(solve_weighted_kernel_ridge_eigenvalues(
+        Ks, Y, deltas, alpha=alpha_vec, method=method,
+        negative_eigenvalues="ignore"))
+    w_ign_fi, i_ign_fi = solve_weighted_kernel_ridge_eigenvalues(
+        Ks, Y, deltas, alpha=alpha_vec, method=method, fit_intercept=True,
+        negative_eigenvalues="ignore")
+    w_ign_fi_np = backend.to_numpy(w_ign_fi)
+    i_ign_fi_np = backend.to_numpy(i_ign_fi)
+    for tt in range(n_targets):
+        K_t = (np.exp(deltas_np[0, tt]) * Ks_np[0]
+               + np.exp(deltas_np[1, tt]) * Ks_np[1])
+        ref_exact = scipy.linalg.solve(
+            K_t + alpha_vec_np[tt] * np.eye(n_samples), Y_np[:, tt])
+        assert_array_almost_equal(w_ign[:, tt], ref_exact, decimal=dec5)
+        w_ref_fi, i_ref_fi = _closed_form_kernel_ridge_ref(
+            K_t, Y_np[:, tt], alpha_vec_np[tt])
+        assert_array_almost_equal(w_ign_fi_np[:, tt], w_ref_fi, decimal=dec5)
+        assert_array_almost_equal(i_ign_fi_np[tt], i_ref_fi, decimal=dec_i)
 
 
 @pytest.mark.parametrize('method', ['eigh', 'svd'])
@@ -1255,25 +1287,34 @@ def test_solve_weighted_kernel_ridge_eigenvalues_cost_model_dispatch(
     eigh_calls = []
     check_psd_calls = []
     orig_chol = _solvers._try_solve_group_cholesky
-    orig_diag = _solvers._diagonalize_group_kernel
-    orig_check_psd = _solvers._CholeskyWorkspace.check_psd
+    orig_diag = _solvers._diagonalize_symmetric_kernel
+    orig_make_ws = _solvers._make_cholesky_workspace
 
-    def wrapped_chol(ctx, K_group, K_group_rows, plan):
+    def wrapped_chol(*args, **kwargs):
+        plan = kwargs["plan"] if "plan" in kwargs else args[2]
         cholesky_ks.append(len(plan["unique_shifts"]))
-        return orig_chol(ctx, K_group, K_group_rows, plan)
+        return orig_chol(*args, **kwargs)
 
     def wrapped_diag(*args, **kwargs):
         eigh_calls.append(True)
         return orig_diag(*args, **kwargs)
 
-    def wrapped_check_psd(self, K_mat, shift):
-        check_psd_calls.append(shift)
-        return orig_check_psd(self, K_mat, shift)
+    def wrapped_make_ws(K_ref, b):
+        ws = orig_make_ws(K_ref, b)
+        if ws is not None:
+            orig_cp = ws["check_psd"]
+
+            def wrapped_cp(K_mat, shift=0.0):
+                check_psd_calls.append(shift)
+                return orig_cp(K_mat, shift)
+
+            ws["check_psd"] = wrapped_cp
+        return ws
 
     monkeypatch.setattr(_solvers, "_try_solve_group_cholesky", wrapped_chol)
-    monkeypatch.setattr(_solvers, "_diagonalize_group_kernel", wrapped_diag)
     monkeypatch.setattr(
-        _solvers._CholeskyWorkspace, "check_psd", wrapped_check_psd)
+        _solvers, "_diagonalize_symmetric_kernel", wrapped_diag)
+    monkeypatch.setattr(_solvers, "_make_cholesky_workspace", wrapped_make_ws)
 
     w_disp = solve_weighted_kernel_ridge_eigenvalues(
         Ks_32, Y_disp, d_dispatch, alpha=1.0, method="auto")
@@ -1464,9 +1505,15 @@ def test_solve_weighted_kernel_ridge_eigenvalues_adversarial_numerics(
 
     # 5. Mid-group Cholesky failure fallback to eigh across all 3 batch paths
     # (contiguous 1D deltas, n_pos <= step, and n_pos > step) with intercept.
-    orig_succeeded = _solvers._CholeskyWorkspace.succeeded
-    monkeypatch.setattr(
-        _solvers._CholeskyWorkspace, "succeeded", lambda self: False)
+    orig_make_ws = _solvers._make_cholesky_workspace
+
+    def _failing_make_ws(K_ref, b):
+        ws = orig_make_ws(K_ref, b)
+        if ws is not None:
+            ws["succeeded"] = lambda: False
+        return ws
+
+    monkeypatch.setattr(_solvers, "_make_cholesky_workspace", _failing_make_ws)
     for d_fb, b_sz in [
         (backend.asarray(np.array([0.2], dtype=np.float32)), 2),
         (backend.asarray(np.linspace(-0.5, 0.5, 5, dtype=np.float32)[None]),
@@ -1482,5 +1529,37 @@ def test_solve_weighted_kernel_ridge_eigenvalues_adversarial_numerics(
             fit_intercept=True, n_targets_batch=b_sz)
         assert_array_almost_equal(w_fb, w_re, decimal=dec3)
         assert_array_almost_equal(i_fb, i_re, decimal=dec3)
-    monkeypatch.setattr(
-        _solvers._CholeskyWorkspace, "succeeded", orig_succeeded)
+    monkeypatch.setattr(_solvers, "_make_cholesky_workspace", orig_make_ws)
+
+    # 6. KKT stationarity 1^T w = 0 for centered kernels with a large constant
+    # offset (+500) at small alpha in float32.
+    X_kkt = rng.randn(24, 24)
+    K_kkt_64 = X_kkt @ X_kkt.T + 500.0
+    Y_kkt_64 = rng.randn(24, 3) + 10.0
+    Ks_kkt = backend.asarray(
+        K_kkt_64[None].astype(np.float32), dtype=backend.float32)
+    Y_kkt = backend.asarray(
+        Y_kkt_64.astype(np.float32), dtype=backend.float32)
+    d_kkt = backend.asarray(
+        np.zeros((1, 3), dtype=np.float32), dtype=backend.float32)
+    a_kkt_np = np.array([1e-3, 2e-3, 1e-3], dtype=np.float32)
+    a_kkt = backend.asarray(a_kkt_np, dtype=backend.float32)
+
+    i_refs = np.array([
+        _closed_form_kernel_ridge_ref(
+            K_kkt_64, Y_kkt_64[:, tt], float(a_kkt_np[tt]))[1]
+        for tt in range(3)
+    ])
+    for m in ("auto", "cholesky", "eigh", "svd"):
+        w_kkt, i_kkt = solve_weighted_kernel_ridge_eigenvalues(
+            Ks_kkt, Y_kkt, d_kkt, alpha=a_kkt, method=m,
+            fit_intercept=True, n_targets_batch=1)
+        w_np = backend.to_numpy(w_kkt)
+        assert np.max(np.abs(w_np.mean(0))) / np.max(np.abs(w_np)) < 1e-6
+        assert_array_almost_equal(backend.to_numpy(i_kkt), i_refs, decimal=1)
+    for em in ("eigh", "svd"):
+        w_kkt, i_kkt = KERNEL_RIDGE_SOLVERS["eigenvalues"](
+            Ks_kkt[0], Y_kkt, alpha=a_kkt, method=em, fit_intercept=True)
+        w_np = backend.to_numpy(w_kkt)
+        assert np.max(np.abs(w_np.mean(0))) / np.max(np.abs(w_np)) < 1e-6
+        assert_array_almost_equal(backend.to_numpy(i_kkt), i_refs, decimal=1)
