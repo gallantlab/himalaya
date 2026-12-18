@@ -517,7 +517,7 @@ def _score_cv_fold_cholesky(
 
 def _try_refit_weights_cholesky(
         K, Y, target_indices_np, alphas_ii, n_targets_batch_refit,
-        max_unique_alphas, Y_in_cpu, device, backend, ws=None):
+        max_unique_alphas, Y_in_cpu, device, backend, ws_cache=None):
     """Refit dual weights via Cholesky per unique winning alpha if K is PSD."""
     alphas_ii_np = np.asarray(backend.to_numpy(alphas_ii), dtype=np.float64)
     unique_alphas, inv_idx = np.unique(alphas_ii_np, return_inverse=True)
@@ -537,9 +537,14 @@ def _try_refit_weights_cholesky(
     allowed_neg = max(
         tiny, min(max_psd_roundoff, clip_rtol * unique_alphas[0]))
 
+    ws = None if ws_cache is None else ws_cache.get("ws")
     if ws is None:
         ws = _make_cholesky_workspace(K, backend)
+        if ws_cache is not None and ws is not None:
+            ws_cache["ws"] = ws
     if ws is None or not ws["check_psd"](K, allowed_neg):
+        if ws_cache is not None:
+            ws_cache.clear()
         return None
 
     n_samples = K.shape[0]
@@ -550,6 +555,8 @@ def _try_refit_weights_cholesky(
         ws["reset"]()
         ws["factor"](K, float(alpha_u))
         if not ws["succeeded"]():
+            if ws_cache is not None:
+                ws_cache.clear()
             return None
         rel_pos = (None if single_unique else
                    np.flatnonzero(inv_idx == u_idx))
@@ -1160,7 +1167,7 @@ def solve_multiple_kernel_ridge_random_search(
             else:
                 max_chol_refit = 0
 
-            refit_ws = None
+            refit_ws_cache = {}
             for ii in np.unique(best_gamma_indices[valid_winners]):
                 gamma = gammas[int(ii)]
                 target_indices_np = np.flatnonzero(best_gamma_indices == ii)
@@ -1173,17 +1180,16 @@ def solve_multiple_kernel_ridge_random_search(
                 K = _compute_weighted_kernel(gamma)
                 dual_weights = None
                 if max_chol_refit > 0:
-                    if refit_ws is None:
-                        refit_ws = _make_cholesky_workspace(K, backend)
                     dual_weights = _try_refit_weights_cholesky(
                         K=K, Y=Y, target_indices_np=target_indices_np,
                         alphas_ii=alphas_ii,
                         n_targets_batch_refit=n_targets_batch_refit,
                         max_unique_alphas=max_chol_refit,
                         Y_in_cpu=Y_in_cpu, device=device, backend=backend,
-                        ws=refit_ws)
+                        ws_cache=refit_ws_cache)
 
                 if dual_weights is None:
+                    refit_ws_cache.clear()
                     if diagonalize_method == "svd":
                         U, eigenvalues, Vt = backend.svd(K)
                         Vt_T = Vt.T
@@ -1236,6 +1242,7 @@ def solve_multiple_kernel_ridge_random_search(
                     refit_weights[:, target_indices_np] = dual_weights
 
                 del dual_weights
+            refit_ws_cache.clear()
 
     deltas = backend.log(best_gammas) - backend.log(best_alphas[None, :])
     if return_weights == 'dual':

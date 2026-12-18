@@ -26,15 +26,9 @@ def _demean_finite_columns(W, backend):
     """Enforce 1^T w = 0 on finite columns for centered-kernel KKT."""
     if W.shape[1] == 0:
         return W
-    nonfinite = backend.isnan(W) | backend.isinf(W)
-    if not backend.any(nonfinite):
-        return W - W.mean(0)
-    finite_cols = ~backend.any(nonfinite, 0)
-    if not backend.any(finite_cols):
-        return W
-    W = backend.copy(W)
-    W[:, finite_cols] = W[:, finite_cols] - W[:, finite_cols].mean(0)
-    return W
+    mean_w = backend.copy(W.mean(0))
+    mean_w[backend.isnan(mean_w) | backend.isinf(mean_w)] = 0
+    return W - mean_w
 
 
 def _weighted_kernel_ridge_gradient(Ks, Y, dual_weights, exp_deltas, alpha=1.,
@@ -1259,7 +1253,7 @@ def _solve_single_group(
         eig_decomp = _diagonalize_symmetric_kernel(
             K_group, method=diag_method,
             negative_eigenvalues=negative_eigenvalues,
-            has_positive_scale=has_pos_scale)
+            has_positive_scale=has_pos_scale, K_rows=K_group_rows)
     del K_group
 
     _solve_group_with_eigendecomp(
@@ -1999,7 +1993,7 @@ def _mps_supports_cholesky(K_ref):
 
 def _diagonalize_symmetric_kernel(K, method="eigh",
                                   negative_eigenvalues="zeros",
-                                  has_positive_scale=True):
+                                  has_positive_scale=True, K_rows=None):
     """Diagonalize symmetric kernel and handle negative eigenvalues."""
     backend = get_backend()
     if negative_eigenvalues not in ("zeros", "error", "nan", "ignore"):
@@ -2008,15 +2002,40 @@ def _diagonalize_symmetric_kernel(K, method="eigh",
 
     if method == "eigh":
         eigenvalues, V = backend.eigh(K)
+        s_max, eps = 0.0, 0.0
     elif method == "svd":
-        eigenvalues, V = _eigh_from_svd(K)
+        eigenvalues, V, s_max, eps = _eigh_from_svd(K, return_s_max=True)
     else:
         raise ValueError("Unknown method=%r." % (method, ))
 
     min_ev = backend.min(eigenvalues)
     check_nan = False
     if min_ev < 0:
-        if negative_eigenvalues == "zeros":
+        is_neg = True
+        if (method == "svd"
+                and negative_eigenvalues in ("error", "nan")
+                and np.isfinite(s_max) and s_max > 0.0):
+            row_norm = (
+                _safe_frobenius_norm(K_rows) if K_rows is not None else 0.0)
+            neg_tol = float(eps * (3.0 * s_max + 32.0 * row_norm))
+            min_ev_f = float(backend.to_numpy(min_ev))
+            tiny = float(np.finfo(_dtype_to_str(K.dtype)).tiny)
+            if min_ev_f >= -neg_tol:
+                is_neg = False
+            elif tiny <= s_max <= 0.1 / tiny:
+                idx_min = int(backend.to_numpy(
+                    backend.argmax(-eigenvalues, 0)))
+                u_min = V[:, idx_min]
+                scale_inv = float(1.0 / s_max)
+                Ku_scaled = backend.matmul(K, u_min * scale_inv)
+                rq_scaled = float(backend.to_numpy(
+                    backend.sum(u_min * Ku_scaled)))
+                is_neg = rq_scaled < -float(neg_tol * scale_inv)
+
+        if not is_neg:
+            eigenvalues = backend.clip(eigenvalues, 0, None)
+            min_ev = backend.min(eigenvalues)
+        elif negative_eigenvalues == "zeros":
             eigenvalues = backend.clip(eigenvalues, 0, None)
         elif negative_eigenvalues == "ignore":
             pass
@@ -2032,30 +2051,39 @@ def _diagonalize_symmetric_kernel(K, method="eigh",
     return eigenvalues, V, min_ev, check_nan
 
 
-def _eigh_from_svd(K_group):
+def _eigh_from_svd(K_group, return_s_max=False):
     """Compute eigendecomposition (eigenvalues, V) of symmetric K via SVD."""
     backend = get_backend()
     U, S, Vt = backend.svd(K_group)
     V_svd = backend.transpose(Vt)
 
-    signs = backend.ones_like(S)
-    signs[backend.sum(U * V_svd, axis=0) < 0] = -1
-    eigenvalues = signs * S
-
-    # Check eigenpair consistency to detect tied +sigma / -sigma SVD mixing.
     S_np = backend.to_numpy(S)
     n_samples = K_group.shape[0]
-    eps = np.finfo(S_np.dtype).eps
+    eps = float(np.finfo(S_np.dtype).eps)
     s_max = float(S_np[0]) if S_np.size else 0.0
+
+    dots = backend.sum(U * V_svd, axis=0)
+    signs = backend.ones_like(S)
+    signs[dots < 0] = -1
+
+    # Check eigenpair consistency to detect tied +sigma / -sigma SVD mixing.
     vec_diff = backend.sqrt(
         backend.sum((U - signs[None, :] * V_svd) ** 2, axis=0))
-    res_tol = 4.0 * np.sqrt(max(n_samples, 1)) * eps * s_max
+    res_tol = float(4.0 * np.sqrt(max(n_samples, 1)) * eps * s_max)
     mixed = (S * vec_diff) > res_tol
+
+    # Keep exact magnitudes where singular vectors align, and use S * dots
+    # (Rayleigh quotient) on unaligned near-null noise modes.
+    aligned = vec_diff <= 0.5
+    eigenvalues = backend.copy(S * dots)
+    eigenvalues[aligned] = (signs * S)[aligned]
 
     if backend.any(mixed):
         U, eigenvalues = _resolve_tied_svd_subspaces(
             K_group, U, eigenvalues, S_np, mixed, s_max=s_max, eps=eps)
 
+    if return_s_max:
+        return eigenvalues, U, s_max, eps
     return eigenvalues, U
 
 
@@ -2066,7 +2094,7 @@ def _resolve_tied_svd_subspaces(K_group, U, eigenvalues, S_np, mixed,
     U = backend.copy(U)
     eigenvalues = backend.copy(eigenvalues)
 
-    pos_tol = K_group.shape[0] * eps * s_max
+    pos_tol = float(K_group.shape[0] * eps * s_max)
     gaps = (S_np[:-1] - S_np[1:]) <= (1e-2 * S_np[:-1] + pos_tol)
     visited = np.zeros(len(S_np), dtype=bool)
 
@@ -2476,8 +2504,10 @@ def solve_kernel_ridge_eigenvalues(K, Y, alpha=1., method="eigh",
         Y_offset = Y.mean(0)
         Y = Y - Y_offset
 
+    K_rows = centerer.K_fit_rows_ if centerer is not None else None
     eigenvalues, V, min_ev, check_nan = _diagonalize_symmetric_kernel(
-        K, method=method, negative_eigenvalues=negative_eigenvalues)
+        K, method=method, negative_eigenvalues=negative_eigenvalues,
+        K_rows=K_rows)
     too_small_alpha = alpha < -min_ev * 2 if check_nan else None
 
     inverse = 1 / (alpha[None] + eigenvalues[:, None])
