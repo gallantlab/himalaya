@@ -4,7 +4,6 @@ Changelog
 Development Version
 -------------------
 
-<<<<<<< HEAD
 - ENH speed up and reduce memory usage of random search and cross-validation
   solvers in :class:`~himalaya.kernel_ridge.MultipleKernelRidgeCV`,
   :class:`~himalaya.kernel_ridge.KernelRidgeCV`,
@@ -24,7 +23,7 @@ Development Version
   :func:`~himalaya.ridge.solve_ridge_svd`, add ``negative_eigenvalues="ignore"``,
   and default to it for :class:`~himalaya.kernel_ridge.KernelRidge` with
   ``kernel="sigmoid"`` and ``solver="eigenvalues"``.
-=======
+
 Version 0.4.13
 --------------
 (*December 2026*)
@@ -47,7 +46,6 @@ Version 0.4.12
   support.
 - MNT update CI workflows and PyPI trusted publishing release process, and
   trigger documentation deployment on tag pushes.
->>>>>>> origin/main
 
 Version 0.4.11
 --------------
