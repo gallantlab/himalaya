@@ -73,6 +73,13 @@ column_kernelizer = ColumnKernelizer(kernelizers)
 # --------------------------------------
 # Here we use the ground truth kernel weights for each target (deltas), but it
 # can be typically used with deltas obtained from a MultipleKernelRidgeCV fit.
+# When many targets share proportional kernel weights ``exp(deltas)`` (as when
+# refitting from ``MultipleKernelRidgeCV(solver="random_search")``), passing
+# ``solver="eigenvalues"`` groups those targets and solves each group directly
+# via Cholesky factorization or eigendecomposition, which is typically much
+# faster and more accurate than the default ``solver="conjugate_gradient"``.
+# Here each target has unique ground-truth weights, so we use the default
+# ``solver="conjugate_gradient"``.
 
 deltas = backend.log(backend.asarray(kernel_weights.T))
 
