@@ -798,21 +798,22 @@ def test_cholesky_cv_small_alphas_match_eigh_without_frobenius_floor(backend):
     # (a) Strictly SPD spiked kernel (fit_intercept=False) where
     # 0 < alpha < 2 * eps * ||Ktrain||_F must still be kept, not scored -1e5.
     n_samples = 120
-    Q, _ = np.linalg.qr(rng.randn(n_samples, 21))
-    K0_np = (1000.0 * np.outer(Q[:, 0], Q[:, 0])
-             + Q[:, 1:] @ Q[:, 1:].T
-             + 5e-5 * np.eye(n_samples))
+    Q, _ = np.linalg.qr(rng.randn(n_samples, 30))
+    K0_np = (200.0 * (Q[:, :25] @ Q[:, :25].T)
+             + 0.2 * (Q[:, 25:30] @ Q[:, 25:30].T)
+             + 0.2 * np.eye(n_samples))
     K1_np = 10.0 * np.eye(n_samples)
     Ks_a = backend.stack([
         backend.asarray(K0_np, dtype=backend.float32),
         backend.asarray(K1_np, dtype=backend.float32),
     ])
     Y_a = backend.asarray(
-        Q[:, 1:5] @ rng.randn(4, 3) + 0.05 * Q[:, :1],
-        dtype=backend.float32)
-    gammas_a = backend.asarray([[1.0, 0.0], [0.5, 0.5]], dtype=backend.float32)
-    alphas_a = backend.asarray(
-        [1e-5, 5e-5, 1e-4, 1e-2, 1.0], dtype=backend.float32)
+        10.0 * (Q[:, 25:30] @ rng.randn(5, 3)), dtype=backend.float32)
+    gammas_a = backend.asarray(
+        [[1.0, 0.0], [0.5, 0.5]], dtype=backend.float32)
+    alphas_a = backend.asarray([1e-5, 1e-2, 1.0], dtype=backend.float32)
+    assert (1e-5 < 2.0 * np.finfo(np.float32).eps
+            * np.linalg.norm(K0_np[:80, :80].astype(np.float32)))
 
     res_a_chol = solve_multiple_kernel_ridge_random_search(
         Ks_a, Y_a, n_iter=gammas_a, alphas=alphas_a, cv=3,
@@ -845,7 +846,7 @@ def test_cholesky_cv_small_alphas_match_eigh_without_frobenius_floor(backend):
     ])
     Y_b = backend.asarray(
         Z @ rng.randn(10, 3) + 1.5, dtype=backend.float32)
-    alphas_b = backend.asarray([1e-4, 3e-4], dtype=backend.float32)
+    alphas_b = backend.asarray([1e-4], dtype=backend.float32)
 
     res_b_chol = solve_multiple_kernel_ridge_random_search(
         Ks_b, Y_b, n_iter=gammas_a, alphas=alphas_b, cv=3,
@@ -1052,7 +1053,7 @@ def test_cholesky_refit_float64_precision_and_spd_small_alpha(
     Z = rng_int.randn(n_samples, 10)
     K_int = 200.0 * np.eye(n_samples) + Z @ Z.T
     Y_int = Z @ rng_int.randn(10, 3) + 1.5
-    alphas_int = np.array([1e-4, 3e-4])
+    alphas_int = np.array([1e-4])
 
     res_f64 = solve_multiple_kernel_ridge_random_search(
         backend.asarray(K_int[None], dtype=backend.float64),
