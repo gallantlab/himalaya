@@ -925,7 +925,7 @@ def test_kernel_ridge_sigmoid_strongly_indefinite(backend):
 @pytest.mark.parametrize('use_sample_weight', [False, True])
 @pytest.mark.parametrize('multitarget', [True, False])
 @pytest.mark.parametrize('precomputed', [True, False])
-@pytest.mark.parametrize('method', ['eigh', 'svd'])
+@pytest.mark.parametrize('method', ['auto', 'cholesky', 'eigh', 'svd'])
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
 def test_weighted_kernel_ridge_eigenvalues_vs_iterative_parity(
         backend, method, precomputed, multitarget, use_sample_weight):
@@ -1084,7 +1084,7 @@ def test_weighted_kernel_ridge_eigenvalues_refit_from_mkr_cv_parity(
         mkr.score(Ks_test, Y_test), decimal=decimal)
 
 
-@pytest.mark.parametrize('method', ['eigh', 'svd'])
+@pytest.mark.parametrize('method', ['auto', 'cholesky', 'eigh', 'svd'])
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
 def test_weighted_kernel_ridge_eigenvalues_float32_with_float64_alpha(
         backend, method):
