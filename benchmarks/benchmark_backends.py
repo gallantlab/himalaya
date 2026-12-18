@@ -34,8 +34,8 @@ Options
     --fast                 Use small dimensions for a quick smoke test
     --warmup INT           Untimed warmup iterations for GPU backends (default: 1)
     --n_targets_batch INT  Target batch size for CV (default: 5000; 0 for None)
-    --diagonalize_method   Diagonalization method for KernelRidgeCV: eigh or svd
-                           (default: eigh)
+    --diagonalize_method   Diagonalization method for KernelRidgeCV:
+                           auto, eigh, svd, or cholesky (default: auto)
     --compare_ref REF      Compare current checkout against git ref REF via a
                            temporary git worktree (e.g. --compare_ref main)
     --compare_json P [P2]  Compare current run against saved JSON P, or pass two
@@ -306,7 +306,7 @@ def _run_ridgecv(X_train, Y_train, X_test, alphas, cv, backend_name,
 
 
 def _run_kernelridgecv(X_train, Y_train, X_test, alphas, cv, backend_name,
-                       n_targets_batch=None, diagonalize_method="eigh",
+                       n_targets_batch=None, diagonalize_method="auto",
                        **kwargs):
     from himalaya.backend import get_backend, set_backend
     from himalaya.kernel_ridge import KernelRidgeCV
@@ -320,12 +320,14 @@ def _run_kernelridgecv(X_train, Y_train, X_test, alphas, cv, backend_name,
     Y_tr = backend.asarray(Y_train)
     X_te = backend.asarray(X_test)
 
-    solver_params = {"diagonalize_method": diagonalize_method}
+    solver_params = {}
+    if diagonalize_method != "auto":
+        solver_params["diagonalize_method"] = diagonalize_method
     if n_targets_batch is not None:
         solver_params["n_targets_batch"] = n_targets_batch
     model = KernelRidgeCV(
         alphas=alphas, kernel="linear", cv=cv, warn=False,
-        solver_params=solver_params,
+        solver_params=solver_params or None,
     )
 
     _sync_backend(backend_name)
@@ -404,7 +406,7 @@ def _run_groupridgecv(X_train, Y_train, X_test, alphas, cv, backend_name,
 def _run_multiplekernelridgecv(X_train, Y_train, X_test, alphas, cv,
                                backend_name, n_iter=5, random_state=42,
                                n_targets_batch=None,
-                               diagonalize_method="eigh", **kwargs):
+                               diagonalize_method="auto", **kwargs):
     from himalaya.backend import get_backend, set_backend
     from himalaya.kernel_ridge import MultipleKernelRidgeCV
 
@@ -421,8 +423,9 @@ def _run_multiplekernelridgecv(X_train, Y_train, X_test, alphas, cv,
         n_iter=n_iter,
         alphas=alphas,
         progress_bar=False,
-        diagonalize_method=diagonalize_method,
     )
+    if diagonalize_method != "auto":
+        solver_params["diagonalize_method"] = diagonalize_method
     if n_targets_batch is not None:
         solver_params["n_targets_batch"] = n_targets_batch
     model = MultipleKernelRidgeCV(
@@ -503,7 +506,7 @@ def run_benchmarks(args, save_preds_path=None):
     )
     if args.warmup > 0:
         print(f"Warmup iterations for GPU backends: {args.warmup}")
-    if args.diagonalize_method != "eigh":
+    if args.diagonalize_method != "auto":
         print(f"Kernel diagonalize method: {args.diagonalize_method}")
     print()
 
@@ -1316,11 +1319,11 @@ def main():
         "None / unbatched). Default: 5000.",
     )
     parser.add_argument(
-        "--diagonalize_method", type=str, default="eigh",
-        choices=["eigh", "svd", "cholesky"],
+        "--diagonalize_method", type=str, default="auto",
+        choices=["auto", "eigh", "svd", "cholesky"],
         help="Method for kernel matrix diagonalization/factorization in "
-        "KernelRidgeCV / MultipleKernelRidgeCV. Default: eigh (auto-uses "
-        "cholesky on CUDA GPUs).",
+        "KernelRidgeCV / MultipleKernelRidgeCV. Default: auto (uses "
+        "Cholesky when faster and numerically equivalent to eigh).",
     )
     parser.add_argument(
         "--compare_ref", type=str, default=None,

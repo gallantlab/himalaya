@@ -288,3 +288,46 @@ def test_large_3d_squared_error_sum_dtype_and_broadcast(backend):
     l2 = l2_neg_loss(backend.asarray(y_true_col, dtype=backend.float64),
                      backend.asarray(y_pred_np, dtype=backend.float64))
     assert_array_almost_equal(l2, ref, decimal=8)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_squared_error_sum_byte_threshold(backend, monkeypatch):
+    import numpy as np
+    backend = set_backend(backend)
+    rng = np.random.RandomState(1)
+    # 32 * 1024 = 32768 elements: 256 KiB in float64 (buffered on CPU) vs
+    # 128 KiB in float32 (below _CPU_3D_SLICE_BUFFER_MIN_BYTES).
+    y_pred_32 = backend.asarray(
+        rng.randn(3, 32, 1024), dtype=backend.float32)
+    y_true_32 = backend.asarray(rng.randn(32, 1024), dtype=backend.float32)
+
+    orig_zeros_like = backend.zeros_like
+    alloc_shapes = []
+
+    def _recording_zeros_like(*args, **kwargs):
+        alloc_shapes.append(kwargs.get("shape"))
+        return orig_zeros_like(*args, **kwargs)
+
+    monkeypatch.setattr(backend, "zeros_like", _recording_zeros_like)
+
+    l2_32 = l2_neg_loss(y_true_32, y_pred_32)
+    assert len(alloc_shapes) == 0
+    l2_32_ref = backend.concatenate([
+        l2_neg_loss(y_true_32[:, :512], y_pred_32[:, :, :512]),
+        l2_neg_loss(y_true_32[:, 512:], y_pred_32[:, :, 512:]),
+    ], 1)
+    assert_array_almost_equal(l2_32, l2_32_ref, decimal=5)
+
+    if backend.name != "torch_mps":
+        alloc_shapes.clear()
+        y_pred_64 = backend.asarray(
+            rng.randn(3, 32, 1024), dtype=backend.float64)
+        y_true_64 = backend.asarray(rng.randn(32, 1024), dtype=backend.float64)
+        l2_64 = l2_neg_loss(y_true_64, y_pred_64)
+        if not backend.is_in_gpu(y_pred_64):
+            assert alloc_shapes == [(3, 1024), (32, 1024)]
+        l2_64_ref = backend.concatenate([
+            l2_neg_loss(y_true_64[:, :512], y_pred_64[:, :, :512]),
+            l2_neg_loss(y_true_64[:, 512:], y_pred_64[:, :, 512:]),
+        ], 1)
+        assert_array_almost_equal(l2_64, l2_64_ref, decimal=10)
