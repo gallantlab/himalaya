@@ -1563,3 +1563,154 @@ def test_solve_weighted_kernel_ridge_eigenvalues_adversarial_numerics(
         w_np = backend.to_numpy(w_kkt)
         assert np.max(np.abs(w_np.mean(0))) / np.max(np.abs(w_np)) < 1e-6
         assert_array_almost_equal(backend.to_numpy(i_kkt), i_refs, decimal=1)
+
+
+@pytest.mark.parametrize('dtype_str', ['float32', 'float64'])
+@pytest.mark.parametrize('fit_intercept', [False, True])
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_kernel_ridge_eigenvalues_svd_psd_nullspace(
+        backend, fit_intercept, dtype_str):
+    from himalaya.kernel_ridge import (
+        KernelRidge, solve_weighted_kernel_ridge_eigenvalues)
+
+    if backend == "torch_mps" and dtype_str == "float64":
+        pytest.skip("torch_mps does not support float64")
+    backend = set_backend(backend)
+    dtype = getattr(backend, dtype_str)
+    dec = 3 if (backend.name == "torch_mps" or dtype_str == "float32") else 6
+    solver = KERNEL_RIDGE_SOLVERS["eigenvalues"]
+
+    for seed in range(10):
+        rng = np.random.RandomState(seed)
+        X_np = (rng.randn(60, 10) + 3.0).astype(dtype_str)
+        Y_np = (rng.randn(60, 3) + 1.0).astype(dtype_str)
+        X = backend.asarray(X_np, dtype=dtype)
+        Y = backend.asarray(Y_np, dtype=dtype)
+        K = backend.matmul(X, X.T)
+
+        out_err = solver(
+            K, Y, alpha=1.0, method="svd", fit_intercept=fit_intercept,
+            negative_eigenvalues="error")
+        out_z = solver(
+            K, Y, alpha=1.0, method="svd", fit_intercept=fit_intercept,
+            negative_eigenvalues="zeros")
+        if fit_intercept:
+            assert_array_almost_equal(out_err[0], out_z[0], decimal=dec)
+            assert_array_almost_equal(out_err[1], out_z[1], decimal=dec)
+        else:
+            assert_array_almost_equal(out_err, out_z, decimal=dec)
+
+        d0 = backend.zeros_like(K, shape=(1, ))
+        w_err = solve_weighted_kernel_ridge_eigenvalues(
+            K[None], Y, d0, alpha=1.0, method="svd",
+            fit_intercept=fit_intercept, negative_eigenvalues="error")
+        w_z = solve_weighted_kernel_ridge_eigenvalues(
+            K[None], Y, d0, alpha=1.0, method="svd",
+            fit_intercept=fit_intercept, negative_eigenvalues="zeros")
+        if fit_intercept:
+            assert_array_almost_equal(w_err[0], w_z[0], decimal=dec)
+            assert_array_almost_equal(w_err[1], w_z[1], decimal=dec)
+        else:
+            assert_array_almost_equal(w_err, w_z, decimal=dec)
+
+    rng = np.random.RandomState(0)
+    X = backend.asarray(rng.randn(60, 10).astype(dtype_str), dtype=dtype)
+    Y = backend.asarray(rng.randn(60, 3).astype(dtype_str), dtype=dtype)
+    model = KernelRidge(
+        alpha=1.0, fit_intercept=True, solver="eigenvalues",
+        solver_params={"method": "svd", "negative_eigenvalues": "error"})
+    model.fit(X, Y)
+    assert np.all(np.isfinite(backend.to_numpy(model.dual_coef_)))
+
+    if dtype_str == "float32" and not fit_intercept:
+        from himalaya.kernel_ridge._kernels import pairwise_kernels
+
+        rng_adv = np.random.RandomState(0)
+        # 1) Centered & uncentered sigmoid kernel
+        X_sig = backend.asarray(
+            rng_adv.randn(120, 120).astype(np.float32), dtype=backend.float32)
+        Y_sig = backend.asarray(
+            rng_adv.randn(120, 3).astype(np.float32), dtype=backend.float32)
+        K_sig = pairwise_kernels(X_sig, X_sig, metric="sigmoid", coef0=1.0)
+        for fi, alpha_sig in [(False, 1.0), (True, 0.05)]:
+            with pytest.raises(RuntimeError, match="Negative eigenvalues"):
+                solver(K_sig, Y_sig, alpha=alpha_sig, method="svd",
+                       fit_intercept=fi, negative_eigenvalues="error")
+            out_s = solver(
+                K_sig, Y_sig, alpha=alpha_sig, method="svd",
+                fit_intercept=fi, negative_eigenvalues="ignore")
+            out_e = solver(
+                K_sig, Y_sig, alpha=alpha_sig, method="eigh",
+                fit_intercept=fi, negative_eigenvalues="ignore")
+            w_s_np = backend.to_numpy(out_s[0] if fi else out_s)
+            w_e_np = backend.to_numpy(out_e[0] if fi else out_e)
+            assert (np.linalg.norm(w_s_np - w_e_np)
+                    / np.linalg.norm(w_e_np) < 2e-3)
+            np.testing.assert_allclose(w_s_np, w_e_np, rtol=1e-3, atol=5e-3)
+
+        # 2) Shifted rank-deficient PSD kernel K = X @ X.T - 0.1 * I
+        X_sh = backend.asarray(
+            (rng_adv.randn(100, 20) + 10.0).astype(np.float32),
+            dtype=backend.float32)
+        Y_sh = backend.asarray(
+            rng_adv.randn(100, 3).astype(np.float32), dtype=backend.float32)
+        K_sh = (
+            backend.matmul(X_sh, X_sh.T)
+            - 0.1 * backend.asarray(np.eye(100, dtype=np.float32),
+                                    dtype=backend.float32)
+        )
+        for fi in (False, True):
+            with pytest.raises(RuntimeError, match="Negative eigenvalues"):
+                solver(K_sh, Y_sh, alpha=0.2, method="svd",
+                       fit_intercept=fi, negative_eigenvalues="error")
+            out_s = solver(
+                K_sh, Y_sh, alpha=0.2, method="svd",
+                fit_intercept=fi, negative_eigenvalues="ignore")
+            out_e = solver(
+                K_sh, Y_sh, alpha=0.2, method="eigh",
+                fit_intercept=fi, negative_eigenvalues="ignore")
+            w_s_np = backend.to_numpy(out_s[0] if fi else out_s)
+            w_e_np = backend.to_numpy(out_e[0] if fi else out_e)
+            assert (np.linalg.norm(w_s_np - w_e_np)
+                    / np.linalg.norm(w_e_np) < 0.1)
+            out_z = solver(
+                K_sh, Y_sh, alpha=0.2, method="svd",
+                fit_intercept=fi, negative_eigenvalues="zeros")
+            w_z_np = backend.to_numpy(out_z[0] if fi else out_z)
+            assert (np.linalg.norm(w_s_np - w_z_np)
+                    / np.linalg.norm(w_s_np) > 0.3)
+
+        # 3) Ill-conditioned indefinite diagonal diag(1000, 1, ..., 1, -0.02)
+        d3 = np.ones(300, dtype=np.float32)
+        d3[0] = 1000.0
+        d3[-1] = -0.02
+        K_d3 = backend.asarray(np.diag(d3), dtype=backend.float32)
+        Y_d3 = backend.asarray(
+            rng_adv.randn(300, 2).astype(np.float32), dtype=backend.float32)
+        with pytest.raises(RuntimeError, match="Negative eigenvalues"):
+            solver(K_d3, Y_d3, alpha=1.0, method="svd",
+                   negative_eigenvalues="error")
+
+        # 4) Tied small +-sigma pair below large eigenvalues
+        Q4, _ = np.linalg.qr(rng_adv.randn(20, 20))
+        evs4 = np.array([1000.0] + [0.5] * 16 + [0.001, -0.001, 0.0])
+        K_t4 = backend.asarray(
+            (Q4 @ np.diag(evs4) @ Q4.T).astype(np.float32),
+            dtype=backend.float32)
+        Y_t4 = backend.asarray(
+            rng_adv.randn(20, 2).astype(np.float32), dtype=backend.float32)
+        with pytest.raises(RuntimeError, match="Negative eigenvalues"):
+            solver(K_t4, Y_t4, alpha=1.0, method="svd",
+                   negative_eigenvalues="error")
+
+        # 5) Subnormal indefinite kernel (avoid scale_inv overflow to inf/nan)
+        Q5, _ = np.linalg.qr(rng_adv.randn(8, 8))
+        evs5 = np.array([1e-39, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -5e-40])
+        K_s5_np = (Q5 @ np.diag(evs5) @ Q5.T).astype(np.float32)
+        if np.linalg.eigvalsh(K_s5_np)[0] < -1e-41:
+            K_s5 = backend.asarray(K_s5_np, dtype=backend.float32)
+            Y_s5 = backend.asarray(
+                rng_adv.randn(8, 2).astype(np.float32), dtype=backend.float32)
+            with pytest.raises(RuntimeError, match="Negative eigenvalues"):
+                solver(K_s5, Y_s5, alpha=1.0, method="svd",
+                       negative_eigenvalues="error")

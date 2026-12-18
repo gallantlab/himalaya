@@ -1186,3 +1186,213 @@ def test_order2_operator_memory_cap_falls_back_to_order1(
         np.testing.assert_allclose(
             backend.to_numpy(res_ord1[idx]),
             backend.to_numpy(res_ord2[idx]), rtol=1e-5, atol=1e-5)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_cholesky_refit_workspace_lazy_and_released_before_eigh(
+        backend, monkeypatch):
+    import gc
+    import weakref
+    import himalaya.kernel_ridge._random_search as rs_mod
+
+    backend = set_backend(backend)
+    rng = np.random.RandomState(23)
+    n_samples = 132
+    X0 = rng.randn(n_samples, 60).astype(np.float32)
+    X1 = rng.randn(n_samples, 60).astype(np.float32)
+    Ks = backend.stack([
+        backend.asarray(X0 @ X0.T + np.eye(n_samples, dtype=np.float32)),
+        backend.asarray(X1 @ X1.T + np.eye(n_samples, dtype=np.float32)),
+    ])
+    alphas = backend.asarray(np.logspace(-1, 3, 36), dtype=backend.float32)
+
+    orig_make_ws = rs_mod._make_cholesky_workspace
+    orig_refit = rs_mod._try_refit_weights_cholesky
+    orig_eigh = backend.eigh
+
+    # 1) When unique winning alphas exceed max_chol_refit on the first winner,
+    # no Cholesky refit workspace is allocated at all before eigh runs.
+    n_targets_1 = 36
+    Y1 = backend.asarray(rng.randn(n_samples, n_targets_1),
+                         dtype=backend.float32)
+    gammas_1 = backend.asarray([[0.7, 0.3]], dtype=backend.float32)
+    state_1 = {"in_refit": False, "ws_calls": 0, "eigh_calls": 0,
+               "caches": []}
+
+    def _select_unique(scores, alphas_vec, local_alpha, conservative):
+        ref_idx = backend.argmax(scores[0], 0)
+        best_a = backend.asarray_like(np.arange(n_targets_1), ref_idx)
+        best_s = backend.full_like(alphas_vec, 0.5, shape=(n_targets_1, ))
+        return best_a, best_s
+
+    def _wrap_make_ws_1(K_ref, b):
+        if state_1["in_refit"]:
+            state_1["ws_calls"] += 1
+        return orig_make_ws(K_ref, b)
+
+    def _wrap_refit_1(*args, **kwargs):
+        state_1["in_refit"] = True
+        if "ws_cache" in kwargs and kwargs["ws_cache"] is not None:
+            state_1["caches"].append(kwargs["ws_cache"])
+        return orig_refit(*args, **kwargs)
+
+    def _wrap_eigh_1(K_mat):
+        if state_1["in_refit"]:
+            state_1["eigh_calls"] += 1
+            assert state_1["ws_calls"] == 0
+            assert all(len(c) == 0 for c in state_1["caches"])
+        return orig_eigh(K_mat)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(rs_mod, "_select_best_alphas", _select_unique)
+        mp.setattr(rs_mod, "_make_cholesky_workspace", _wrap_make_ws_1)
+        mp.setattr(rs_mod, "_try_refit_weights_cholesky", _wrap_refit_1)
+        mp.setattr(backend, "eigh", _wrap_eigh_1)
+        res_1 = solve_multiple_kernel_ridge_random_search(
+            Ks, Y1, n_iter=gammas_1, alphas=alphas, cv=2,
+            return_weights="dual", diagonalize_method="auto",
+            progress_bar=False)
+    assert state_1["ws_calls"] == 0
+    assert state_1["eigh_calls"] == 1
+    assert np.all(np.isfinite(backend.to_numpy(res_1[1])))
+
+    # 2) Two SPD winners with 1 unique alpha reuse a single refit workspace,
+    # then a third winner exceeding max_chol_refit clears and releases it
+    # before eigh runs.
+    n_targets_2 = 40
+    Y2 = backend.asarray(rng.randn(n_samples, n_targets_2),
+                         dtype=backend.float32)
+    gammas_2 = backend.asarray(
+        [[0.8, 0.2], [0.5, 0.5], [0.2, 0.8]], dtype=backend.float32)
+    winner_call = [0]
+
+    def _select_mixed(scores, alphas_vec, local_alpha, conservative):
+        ii = winner_call[0]
+        winner_call[0] += 1
+        s_vec = np.zeros(n_targets_2, dtype=np.float32)
+        a_idx = np.zeros(n_targets_2, dtype=np.int64)
+        if ii == 0:
+            s_vec[0:2] = 1.0
+        elif ii == 1:
+            s_vec[2:4] = 1.0
+        else:
+            s_vec[4:] = 1.0
+            a_idx[4:] = np.arange(36)
+        ref_idx = backend.argmax(scores[0], 0)
+        return (backend.asarray_like(a_idx, ref_idx),
+                backend.asarray_like(s_vec, alphas_vec))
+
+    state_2 = {"in_refit": False, "ws_calls": 0, "eigh_calls": 0,
+               "caches": [], "fn_refs": []}
+
+    def _wrap_make_ws_2(K_ref, b):
+        ws = orig_make_ws(K_ref, b)
+        if state_2["in_refit"]:
+            state_2["ws_calls"] += 1
+            if ws is not None:
+                state_2["fn_refs"].append(weakref.ref(ws["check_psd"]))
+        return ws
+
+    def _wrap_refit_2(*args, **kwargs):
+        state_2["in_refit"] = True
+        if "ws_cache" in kwargs and kwargs["ws_cache"] is not None:
+            state_2["caches"].append(kwargs["ws_cache"])
+        return orig_refit(*args, **kwargs)
+
+    def _wrap_eigh_2(K_mat):
+        if state_2["in_refit"]:
+            state_2["eigh_calls"] += 1
+            assert state_2["ws_calls"] == 1
+            assert all(len(c) == 0 for c in state_2["caches"])
+            gc.collect()
+            assert all(ref() is None for ref in state_2["fn_refs"])
+        return orig_eigh(K_mat)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(rs_mod, "_select_best_alphas", _select_mixed)
+        mp.setattr(rs_mod, "_make_cholesky_workspace", _wrap_make_ws_2)
+        mp.setattr(rs_mod, "_try_refit_weights_cholesky", _wrap_refit_2)
+        mp.setattr(backend, "eigh", _wrap_eigh_2)
+        res_auto = solve_multiple_kernel_ridge_random_search(
+            Ks, Y2, n_iter=gammas_2, alphas=alphas, cv=2,
+            return_weights="dual", diagonalize_method="auto",
+            progress_bar=False)
+    assert state_2["ws_calls"] == 1
+    assert state_2["eigh_calls"] == 1
+
+    winner_call[0] = 0
+    with monkeypatch.context() as mp:
+        mp.setattr(rs_mod, "_select_best_alphas", _select_mixed)
+        res_eigh = solve_multiple_kernel_ridge_random_search(
+            Ks, Y2, n_iter=gammas_2, alphas=alphas, cv=2,
+            return_weights="dual", diagonalize_method="eigh",
+            progress_bar=False)
+    for idx in (0, 1, 2):
+        np.testing.assert_allclose(
+            backend.to_numpy(res_auto[idx]),
+            backend.to_numpy(res_eigh[idx]), rtol=5e-4, atol=5e-4)
+
+    # 3) When an SPD winner allocates a refit workspace and a subsequent
+    # indefinite winner fails check_psd, ws_cache is cleared and released
+    # before eigh runs.
+    X2 = rng.randn(n_samples, 60).astype(np.float32)
+    K_indef = X2 @ X2.T - 0.5 * np.eye(n_samples, dtype=np.float32)
+    Ks_indef = backend.stack([
+        backend.asarray(X0 @ X0.T + np.eye(n_samples, dtype=np.float32)),
+        backend.asarray(K_indef),
+    ])
+    Y3 = backend.asarray(rng.randn(n_samples, 4), dtype=backend.float32)
+    alphas_3 = backend.asarray([0.1, 1.0], dtype=backend.float32)
+    gammas_3 = backend.asarray([[1.0, 0.0], [0.0, 1.0]], dtype=backend.float32)
+    w_call_3 = [0]
+
+    def _select_psd_then_indef(scores, alphas_vec, local_alpha, conservative):
+        ii = w_call_3[0]
+        w_call_3[0] += 1
+        s_vec = np.zeros(4, dtype=np.float32)
+        if ii == 0:
+            s_vec[0:2] = 1.0
+        else:
+            s_vec[2:4] = 1.0
+        ref_idx = backend.argmax(scores[0], 0)
+        return (backend.asarray_like(np.zeros(4, dtype=np.int64), ref_idx),
+                backend.asarray_like(s_vec, alphas_vec))
+
+    state_3 = {"in_refit": False, "ws_calls": 0, "eigh_calls": 0,
+               "caches": [], "fn_refs": []}
+
+    def _wrap_make_ws_3(K_ref, b):
+        ws = orig_make_ws(K_ref, b)
+        if state_3["in_refit"]:
+            state_3["ws_calls"] += 1
+            if ws is not None:
+                state_3["fn_refs"].append(weakref.ref(ws["check_psd"]))
+        return ws
+
+    def _wrap_refit_3(*args, **kwargs):
+        state_3["in_refit"] = True
+        if "ws_cache" in kwargs and kwargs["ws_cache"] is not None:
+            state_3["caches"].append(kwargs["ws_cache"])
+        return orig_refit(*args, **kwargs)
+
+    def _wrap_eigh_3(K_mat):
+        if state_3["in_refit"]:
+            state_3["eigh_calls"] += 1
+            assert state_3["ws_calls"] == 1
+            assert all(len(c) == 0 for c in state_3["caches"])
+            gc.collect()
+            assert all(ref() is None for ref in state_3["fn_refs"])
+        return orig_eigh(K_mat)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(rs_mod, "_select_best_alphas", _select_psd_then_indef)
+        mp.setattr(rs_mod, "_make_cholesky_workspace", _wrap_make_ws_3)
+        mp.setattr(rs_mod, "_try_refit_weights_cholesky", _wrap_refit_3)
+        mp.setattr(backend, "eigh", _wrap_eigh_3)
+        res_3 = solve_multiple_kernel_ridge_random_search(
+            Ks_indef, Y3, n_iter=gammas_3, alphas=alphas_3, cv=2,
+            return_weights="dual", diagonalize_method="auto",
+            progress_bar=False)
+    assert state_3["ws_calls"] == 1
+    assert state_3["eigh_calls"] == 1
+    assert np.all(np.isfinite(backend.to_numpy(res_3[1])))
