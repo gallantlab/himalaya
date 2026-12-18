@@ -373,7 +373,7 @@ def test_solve_kernel_ridge_eigenvalues_negative_eigenvalues_ignore(backend):
 
 @pytest.mark.parametrize('n_targets_batch', [None, 2])
 @pytest.mark.parametrize('fit_intercept', [False, True])
-@pytest.mark.parametrize('method', ['eigh', 'svd'])
+@pytest.mark.parametrize('method', ['auto', 'cholesky', 'eigh', 'svd'])
 @pytest.mark.parametrize('deltas_kind', [
     'shared_1d', 'shared_2d', 'exact_groups', 'proportional_groups', 'unique'
 ])
@@ -622,7 +622,7 @@ def test_solve_weighted_kernel_ridge_eigenvalues_validation_errors(backend):
             Ks, Y, deltas, deltas_tol=-1.0)
 
 
-@pytest.mark.parametrize('method', ['eigh', 'svd'])
+@pytest.mark.parametrize('method', ['auto', 'cholesky', 'eigh', 'svd'])
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
 def test_solve_weighted_kernel_ridge_eigenvalues_negative_eigenvalues(
         backend, method):
@@ -759,7 +759,7 @@ def test_solve_weighted_kernel_ridge_eigenvalues_svd_tied_singular_values(
         assert_array_almost_equal(w_deg_nan, ref_deg_exact, decimal=dec5)
 
 
-@pytest.mark.parametrize('method', ['eigh', 'svd'])
+@pytest.mark.parametrize('method', ['auto', 'cholesky', 'eigh', 'svd'])
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
 def test_solve_weighted_kernel_ridge_eigenvalues_alpha_dtype_mismatch(
         backend, method):
@@ -1066,3 +1066,255 @@ def test_solve_weighted_kernel_ridge_eigenvalues_many_groups_batching(backend):
         + backend.to_numpy(i_cg)
     )
     assert_array_almost_equal(pred_batched, pred_cg, decimal=3)
+
+
+@pytest.mark.parametrize('fit_intercept', [False, True])
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_weighted_kernel_ridge_eigenvalues_cholesky_and_asymptotic(
+        backend, fit_intercept):
+    from himalaya.kernel_ridge import solve_weighted_kernel_ridge_eigenvalues
+
+    backend = set_backend(backend)
+    dec3 = 2 if backend.name in ["torch_cuda", "torch_mps"] else 3
+    dec_i = 2 if backend.name in ["torch_cuda", "torch_mps"] else 3
+    rng = np.random.RandomState(31)
+    n_samples, n_targets = 16, 9
+    X0_np = rng.randn(n_samples, 24)
+    X1_np = rng.randn(n_samples, 24)
+    if fit_intercept:
+        X0_np += 1.2
+        X1_np -= 0.7
+    else:
+        X0_np -= X0_np.mean(0, keepdims=True)
+        X1_np -= X1_np.mean(0, keepdims=True)
+    Ks_64_np = np.stack([
+        X0_np @ X0_np.T + 0.5 * np.eye(n_samples),
+        X1_np @ X1_np.T + 0.5 * np.eye(n_samples),
+    ])
+    Y_64_np = rng.randn(n_samples, n_targets)
+    if fit_intercept:
+        Y_64_np += 2.5
+    else:
+        Y_64_np -= Y_64_np.mean(0, keepdims=True)
+
+    Ks_32 = backend.asarray(Ks_64_np.astype(np.float32), dtype=backend.float32)
+    Y_32_np = Y_64_np.astype(np.float32)
+    Y_32 = backend.asarray(Y_32_np, dtype=backend.float32)
+
+    # Cols 0..2: same group with 3 distinct scales (batch_size=2 splits shift 0)
+    # Col 3: subnormal/extreme negative scale (-100), finite alpha
+    # Col 4: moderate deltas with huge alpha=1e18 (asymptotic shift shortcut)
+    # Col 5: raw -inf in one kernel [0, -inf]
+    # Col 6: np.nan_to_num([-inf, 0]) in float32 (production MKR-CV refit)
+    # Col 7: all -inf [-inf, -inf]
+    # Col 8: NaN entry
+    neg_inf_f32 = np.float32(np.nan_to_num(np.float32(-np.inf)))
+    deltas_np = np.array([
+        [0.0, -2.0, -4.0, -100.0, 0.0, 0.0, float(neg_inf_f32), -np.inf,
+         np.nan],
+        [-0.5, -2.5, -4.5, -100.0, -0.5, -np.inf, 0.0, -np.inf, 0.0],
+    ], dtype=np.float32)
+    alpha_np = np.array(
+        [1.0, 1.0, 1.0, 2.0, 1e18, 2.0, 2.0, 2.0, 1.0], dtype=np.float64)
+    deltas_32 = backend.asarray(deltas_np, dtype=backend.float32)
+
+    for method in ("auto", "cholesky"):
+        for batch_sz in (None, 2):
+            res_c = solve_weighted_kernel_ridge_eigenvalues(
+                Ks_32, Y_32, deltas_32, alpha=alpha_np, method=method,
+                fit_intercept=fit_intercept, n_targets_batch=batch_sz)
+            res_e = solve_weighted_kernel_ridge_eigenvalues(
+                Ks_32, Y_32, deltas_32, alpha=alpha_np, method="eigh",
+                fit_intercept=fit_intercept, n_targets_batch=batch_sz)
+            if fit_intercept:
+                w_c, i_c = res_c
+                w_e, i_e = res_e
+                w_c_np, i_c_np = backend.to_numpy(w_c), backend.to_numpy(i_c)
+                w_e_np, i_e_np = backend.to_numpy(w_e), backend.to_numpy(i_e)
+                assert_array_almost_equal(w_c_np[:, :8], w_e_np[:, :8],
+                                          decimal=dec3)
+                assert_array_almost_equal(i_c_np[:8], i_e_np[:8],
+                                          decimal=dec_i)
+                assert np.isnan(w_c_np[:, 8]).all()
+                assert np.isnan(i_c_np[8])
+            else:
+                w_c_np = backend.to_numpy(res_c)
+                w_e_np = backend.to_numpy(res_e)
+                assert_array_almost_equal(w_c_np[:, :8], w_e_np[:, :8],
+                                          decimal=dec3)
+                assert np.isnan(w_c_np[:, 8]).all()
+
+            # Check non-asymptotic finite cols against float64 exact solve
+            for col in (0, 1, 2, 5, 6):
+                K_t = (
+                    np.exp(deltas_np[0, col].astype(np.float64)) * Ks_64_np[0]
+                    + np.exp(deltas_np[1, col].astype(np.float64))
+                    * Ks_64_np[1])
+                if fit_intercept:
+                    w_ref, i_ref = _closed_form_kernel_ridge_ref(
+                        K_t, Y_64_np[:, col], alpha_np[col])
+                    assert_array_almost_equal(w_c_np[:, col], w_ref,
+                                              decimal=dec3)
+                    assert_array_almost_equal(i_c_np[col], i_ref,
+                                              decimal=dec_i)
+                else:
+                    w_ref = scipy.linalg.solve(
+                        K_t + alpha_np[col] * np.eye(n_samples),
+                        Y_64_np[:, col])
+                    assert_array_almost_equal(w_c_np[:, col], w_ref,
+                                              decimal=dec3)
+
+            # Check asymptotic / zero-scale cols (3, 4, 7): w = Y / alpha
+            for col in (3, 4, 7):
+                if fit_intercept:
+                    y_c = Y_32_np[:, col] - Y_32_np[:, col].mean()
+                    assert_array_almost_equal(
+                        w_c_np[:, col], y_c / alpha_np[col], decimal=dec3)
+                    assert_array_almost_equal(
+                        i_c_np[col], Y_32_np[:, col].mean(), decimal=dec_i)
+                else:
+                    assert_array_almost_equal(
+                        w_c_np[:, col], Y_32_np[:, col] / alpha_np[col],
+                        decimal=dec3)
+
+    # Contiguous single-group 1D deltas path with target batching
+    d_1d = backend.asarray(
+        np.array([0.2, -0.3], dtype=np.float32), dtype=backend.float32)
+    for batch_sz in (None, 3):
+        res_1d_c = solve_weighted_kernel_ridge_eigenvalues(
+            Ks_32, Y_32, d_1d, alpha=1.5, method="cholesky",
+            fit_intercept=fit_intercept, n_targets_batch=batch_sz)
+        res_1d_e = solve_weighted_kernel_ridge_eigenvalues(
+            Ks_32, Y_32, d_1d, alpha=1.5, method="eigh",
+            fit_intercept=fit_intercept, n_targets_batch=batch_sz)
+        if fit_intercept:
+            assert_array_almost_equal(res_1d_c[0], res_1d_e[0], decimal=dec3)
+            assert_array_almost_equal(res_1d_c[1], res_1d_e[1], decimal=dec_i)
+        else:
+            assert_array_almost_equal(res_1d_c, res_1d_e, decimal=dec3)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_weighted_kernel_ridge_eigenvalues_cost_model_dispatch(
+        backend, monkeypatch):
+    from himalaya.kernel_ridge import _solvers
+    from himalaya.kernel_ridge import solve_weighted_kernel_ridge_eigenvalues
+
+    backend = set_backend(backend)
+    dec3 = 2 if backend.name in ["torch_cuda", "torch_mps"] else 3
+    rng = np.random.RandomState(53)
+    n_samples = 72
+    X0_np = rng.randn(n_samples, 90)
+    X1_np = rng.randn(n_samples, 90)
+    Ks_np = np.stack([
+        (X0_np @ X0_np.T).astype(np.float32),
+        (X1_np @ X1_np.T).astype(np.float32),
+    ])
+    Ks_32 = backend.asarray(Ks_np, dtype=backend.float32)
+
+    monkeypatch.setattr(_solvers, "_EIGH_CHOLESKY_RATIO_CACHE", {})
+
+    # 1. Cold calibration when n_samples >= 64 and remaining_gt3_targets > 8
+    n_calib = 24
+    Y_calib = backend.asarray(
+        rng.randn(n_samples, n_calib).astype(np.float32),
+        dtype=backend.float32)
+    base_d = np.array([[0.0, -1.0], [-1.0, 0.0]], dtype=np.float32)
+    g_ids_cal = np.repeat([0, 1], 12)
+    shift_cal = np.tile(np.linspace(-1.0, 1.0, 12), 2)[None, :]
+    d_calib = backend.asarray(
+        (base_d[:, g_ids_cal] + shift_cal).astype(np.float32),
+        dtype=backend.float32)
+
+    w_auto_cal = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_32, Y_calib, d_calib, alpha=1.0, method="auto")
+    w_eigh_cal = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_32, Y_calib, d_calib, alpha=1.0, method="eigh")
+    assert len(_solvers._EIGH_CHOLESKY_RATIO_CACHE) == 1
+    cache_key, ratio = next(iter(_solvers._EIGH_CHOLESKY_RATIO_CACHE.items()))
+    assert ratio >= 3.0
+    assert_array_almost_equal(w_auto_cal, w_eigh_cal, decimal=dec3)
+
+    # 2. Force cached ratio=4.0: verify k_g=2 -> Cholesky and k_g=6 -> eigh,
+    # and n_groups > n_kernels skips direct check_psd via Weyl precheck.
+    _solvers._EIGH_CHOLESKY_RATIO_CACHE[cache_key] = 4.0
+    # 5 distinct groups across 2 kernels: group 0 (2 shifts), group 1 (6 shifts),
+    # groups 2..4 (1 shift each).
+    g0 = np.array([[0.0, 0.0], [-1.0, -1.0]]) + np.array([[0.0, 0.5]])
+    g1 = np.array([[-1.0] * 6, [0.0] * 6]) + np.linspace(-1.0, 1.0, 6)[None, :]
+    g2 = np.array([[0.0], [0.0]])
+    g3 = np.array([[0.0], [-2.0]])
+    g4 = np.array([[-2.0], [0.0]])
+    d_dispatch_np = np.concatenate([g0, g1, g2, g3, g4], axis=1).astype(
+        np.float32)
+    d_dispatch = backend.asarray(d_dispatch_np, dtype=backend.float32)
+    Y_disp = backend.asarray(
+        rng.randn(n_samples, d_dispatch_np.shape[1]).astype(np.float32),
+        dtype=backend.float32)
+
+    cholesky_ks = []
+    eigh_calls = []
+    psd_direct_flags = []
+    orig_chol = _solvers._try_solve_group_cholesky
+    orig_diag = _solvers._diagonalize_group_kernel
+    orig_psd = _solvers._check_group_psd
+
+    def wrapped_chol(*args, **kwargs):
+        plan = kwargs["plan"] if "plan" in kwargs else args[8]
+        cholesky_ks.append(len(plan["unique_shifts"]))
+        return orig_chol(*args, **kwargs)
+
+    def wrapped_diag(*args, **kwargs):
+        eigh_calls.append(True)
+        return orig_diag(*args, **kwargs)
+
+    def wrapped_psd(*args, **kwargs):
+        res = orig_psd(*args, **kwargs)
+        psd_direct_flags.append(res[3])
+        return res
+
+    monkeypatch.setattr(_solvers, "_try_solve_group_cholesky", wrapped_chol)
+    monkeypatch.setattr(_solvers, "_diagonalize_group_kernel", wrapped_diag)
+    monkeypatch.setattr(_solvers, "_check_group_psd", wrapped_psd)
+
+    w_disp = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_32, Y_disp, d_dispatch, alpha=1.0, method="auto")
+    assert sorted(cholesky_ks) == [1, 1, 1, 2]
+    assert len(eigh_calls) == 1
+    assert psd_direct_flags == [False] * 5
+
+    w_disp_eigh = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_32, Y_disp, d_dispatch, alpha=1.0, method="eigh")
+    assert_array_almost_equal(w_disp, w_disp_eigh, decimal=dec3)
+
+    # 3. Mixed indefinite + PSD base kernels with n_groups > n_kernels:
+    # pure-PSD group skips direct check_psd, indefinite group falls back.
+    K_indef_np = (
+        Ks_np[0] - 5.0 * np.trace(Ks_np[0]) / n_samples * np.eye(n_samples)
+    ).astype(np.float32)
+    Ks_mixed = backend.asarray(
+        np.stack([K_indef_np, Ks_np[1]]), dtype=backend.float32)
+    d_mix_np = np.array([
+        [0.0, 0.0, 0.0, -200.0],
+        [-200.0, -1.0, 0.0, 0.0],
+    ], dtype=np.float32)
+    d_mix = backend.asarray(d_mix_np, dtype=backend.float32)
+    Y_mix = backend.asarray(
+        rng.randn(n_samples, 4).astype(np.float32), dtype=backend.float32)
+
+    psd_direct_flags.clear()
+    w_mix = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_mixed, Y_mix, d_mix, alpha=1.0, method="auto",
+        negative_eigenvalues="zeros")
+    assert psd_direct_flags.count(False) == 1
+    assert psd_direct_flags.count(True) == 3
+
+    w_mix_eigh = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_mixed, Y_mix, d_mix, alpha=1.0, method="eigh",
+        negative_eigenvalues="zeros")
+    assert_array_almost_equal(w_mix, w_mix_eigh, decimal=dec3)
+
+    with pytest.raises(RuntimeError, match="Negative eigenvalues"):
+        solve_weighted_kernel_ridge_eigenvalues(
+            Ks_mixed, Y_mix, d_mix, alpha=1.0, method="auto",
+            negative_eigenvalues="error")
