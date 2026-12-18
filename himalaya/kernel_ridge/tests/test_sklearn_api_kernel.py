@@ -1118,3 +1118,72 @@ def test_weighted_kernel_ridge_eigenvalues_float32_with_float64_alpha(
             wkr_eig.dual_coef_, wkr_cg.dual_coef_, decimal=3)
         assert_array_almost_equal(
             wkr_eig.predict(Ks_float32), wkr_cg.predict(Ks_float32), decimal=3)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_weighted_kernel_ridge_neginf_deltas_and_unequal_kernel_scales(
+        backend):
+    backend = set_backend(backend)
+    rng = np.random.RandomState(0)
+
+    # 1. Raw -np.inf in deltas works directly across fit/predict/score/primal,
+    # while NaN and +np.inf in deltas still raise ValueError.
+    X = backend.asarray(rng.randn(18, 12).astype(np.float32))
+    Y_np = rng.randn(18, 3).astype(np.float32)
+    Y_np -= Y_np.mean(0, keepdims=True)
+    Y = backend.asarray(Y_np)
+    deltas_raw = np.array(
+        [[0.0, -np.inf, -np.inf], [-np.inf, 0.0, -np.inf]], dtype=np.float32)
+    deltas_clean = np.nan_to_num(deltas_raw).astype(np.float32)
+
+    wkr_raw = WeightedKernelRidge(
+        alpha=2.0, deltas=backend.asarray(deltas_raw), solver="eigenvalues",
+    ).fit(X, Y)
+    wkr_clean = WeightedKernelRidge(
+        alpha=2.0, deltas=backend.asarray(deltas_clean), solver="eigenvalues",
+    ).fit(X, Y)
+    assert_array_almost_equal(
+        wkr_raw.dual_coef_, wkr_clean.dual_coef_, decimal=3)
+    assert_array_almost_equal(
+        wkr_raw.predict(X), wkr_clean.predict(X), decimal=3)
+    assert_array_almost_equal(
+        wkr_raw.predict(X, split=True),
+        wkr_clean.predict(X, split=True), decimal=3)
+    assert_array_almost_equal(
+        wkr_raw.score(X, Y), wkr_clean.score(X, Y), decimal=3)
+
+    for bad_val in (np.nan, np.inf):
+        bad_d = backend.asarray(
+            np.array([[bad_val, 0.0], [0.0, 0.0]], dtype=np.float32))
+        with pytest.raises(ValueError, match="NaN or positive infinity"):
+            WeightedKernelRidge(deltas=bad_d, solver="eigenvalues").fit(X, Y)
+
+    # 2. End-to-end MKR-CV -> WeightedKernelRidge(solver="eigenvalues") refit
+    # when base kernels differ by >1e7x in Frobenius norm.
+    X0 = (rng.randn(40, 60) * 500.0).astype(np.float32)
+    X1 = (rng.randn(40, 10) * 0.1).astype(np.float32)
+    Ks_np = np.stack([X0 @ X0.T, X1 @ X1.T])
+    Y2_np = np.zeros((40, 20), dtype=np.float32)
+    Y2_np[:, :10] = (
+        X1 @ rng.randn(10, 10).astype(np.float32)
+        + 0.01 * rng.randn(40, 10).astype(np.float32)
+    )
+    Y2_np[:, 10:] = (
+        X1 @ rng.randn(10, 10).astype(np.float32)
+        + 3e-5 * (X0 @ rng.randn(60, 10).astype(np.float32))
+        + 0.01 * rng.randn(40, 10).astype(np.float32)
+    )
+    Ks = backend.asarray(Ks_np)
+    Y2 = backend.asarray(Y2_np)
+    alphas = np.logspace(-3, 5, 12).astype(np.float32)
+
+    mkr = MultipleKernelRidgeCV(
+        kernels="precomputed", solver="random_search", cv=4, random_state=0,
+        solver_params=dict(n_iter=60, alphas=alphas, progress_bar=False),
+    ).fit(Ks, Y2)
+    wkr_refit = WeightedKernelRidge(
+        alpha=1.0, deltas=mkr.deltas_, kernels="precomputed",
+        solver="eigenvalues",
+    ).fit(Ks, Y2)
+    assert_array_almost_equal(
+        wkr_refit.score(Ks, Y2), mkr.score(Ks, Y2), decimal=2)
