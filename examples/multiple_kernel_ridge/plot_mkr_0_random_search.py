@@ -89,9 +89,8 @@ n_targets_batch = 1000
 n_alphas_batch = 20
 
 ###############################################################################
-# If ``return_weights == "dual"``, the solver will use more memory.
-# To mitigate this, you can reduce ``n_targets_batch`` in the refit
-# using ```n_targets_batch_refit``.
+# If ``return_weights == "dual"``, the solver will also refit the ridge weights.
+# You can control the refit target batch size using ``n_targets_batch_refit``.
 # If you don't need the dual weights, use ``return_weights = None``.
 return_weights = 'dual'
 n_targets_batch_refit = 200
@@ -103,11 +102,11 @@ n_targets_batch_refit = 200
 # - fit (n_splits * n_alphas * n_targets) ridge models
 # - compute the scores on the validation set of each split
 # - average the scores over splits
-# - take the maximum over alphas
-# - (only if you ask for the ridge weights) refit using the best alphas per
-#   target and the entire dataset
-# - return for each target the log kernel weights leading to the best CV score
-#   (and the best weights if necessary)
+# - take the maximum over alphas and track the best kernel weights per target
+#
+# After all iterations finish, if ridge weights are requested, it refits once
+# per unique winning kernel weight vector on the entire dataset, and returns
+# for each target the best log kernel weights (and the refit weights if asked).
 results = solve_multiple_kernel_ridge_random_search(
     Ks=Ks_train,
     Y=Y_train,

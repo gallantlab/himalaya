@@ -15,8 +15,13 @@ attention to avoid running out of memory. Himalaya implements a series of
 options to limit the GPU memory, often at the cost of computational speed:
 
 - Some solvers implement computations over batches, to limit the size of
-  intermediate arrays. See for instance ``n_targets_batch``, or
-  ``n_alphas_batch`` in :class:`~himalaya.kernel_ridge.KernelRidgeCV`.
+  intermediate arrays. See for instance ``n_targets_batch``,
+  ``n_targets_batch_refit``, or ``n_alphas_batch`` in
+  :class:`~himalaya.kernel_ridge.KernelRidgeCV` and
+  :class:`~himalaya.kernel_ridge.MultipleKernelRidgeCV`. Note that
+  cross-validation scoring and GPU refitting automatically bound working memory
+  even when ``n_targets_batch=None``, so manual batching is mainly needed when
+  GPU memory is very tight.
 - Some solvers implement an option to keep the input kernels or the targets in
   CPU memory. See for instance ``Y_in_cpu`` in
   :class:`~himalaya.kernel_ridge.MultipleKernelRidgeCV`.
@@ -50,15 +55,17 @@ Eigenvalue decomposition error in kernel ridge solvers
 ------------------------------------------------------
 
 When using GPU backends (e.g. ``torch_cuda``, ``torch_mps``) with float32 precision, the
-eigenvalue decomposition (``eigh``) used internally by
+eigenvalue decomposition (``eigh``) used by
 :class:`~himalaya.kernel_ridge.KernelRidgeCV` and
-:class:`~himalaya.kernel_ridge.MultipleKernelRidgeCV` solvers can fail on
-ill-conditioned kernel matrices. This typically raises errors from the
-underlying ``eigh`` routine.
+:class:`~himalaya.kernel_ridge.MultipleKernelRidgeCV` solvers (when
+``diagonalize_method="eigh"`` or when ``diagonalize_method="auto"`` falls back
+from Cholesky to ``eigh``) can fail on ill-conditioned kernel matrices. This
+typically raises errors from the underlying ``eigh`` routine.
 
 To work around this, pass ``solver_params=dict(diagonalize_method="svd")`` to
-use SVD instead of ``eigh`` for the decomposition. SVD is slower but more
-numerically robust::
+use SVD instead of ``eigh`` for the decomposition (or
+``diagonalize_method="cholesky"`` to force Cholesky factorization for positive
+``alphas``). SVD is slower but more numerically robust::
 
     model = KernelRidgeCV(solver_params=dict(diagonalize_method="svd"))
 
