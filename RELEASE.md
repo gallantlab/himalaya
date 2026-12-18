@@ -14,7 +14,15 @@ Version numbers are automatically derived from git tags using `setuptools-scm`. 
 
 ### Steps
 
-#### 1. Create a GitHub Release
+#### 1. Update the Changelog
+
+Before tagging a release, always update `doc/changelog.rst` on `main`:
+
+1. Move (or add) the release entries under a new `Version X.Y.Z` heading with the release month and year (e.g., `(*December 2026*)`), matching the existing formatting.
+2. Keep an empty `Development Version` section at the top for future changes.
+3. Commit and merge the `doc/changelog.rst` update into `main` before creating the release tag.
+
+#### 2. Create a GitHub Release
 
 1. Go to https://github.com/gallantlab/himalaya/releases
 2. Click "Draft a new release"
@@ -31,7 +39,7 @@ That's it! The GitHub Actions workflow will automatically:
 - Build the source distribution and wheel
 - Publish to PyPI (from the `pypi` environment)
 
-#### 2. Verify the Release
+#### 3. Verify the Release
 
 - Check that the GitHub Actions workflow completed successfully
 - Verify the package appears on PyPI: https://pypi.org/project/himalaya/
