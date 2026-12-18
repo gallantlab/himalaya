@@ -1170,10 +1170,16 @@ class WeightedKernelRidge(_BaseWeightedKernelRidge):
         if isinstance(self.deltas, str) and self.deltas == "zeros":
             self.deltas_ = backend.zeros_like(Ks, shape=(n_kernels, 1))
         else:
-            self.deltas_ = check_array(self.deltas, ndim=[1, 2])
+            self.deltas_ = check_array(
+                self.deltas, ndim=[1, 2], force_all_finite=False)
+            if backend.any(
+                    backend.isnan(self.deltas_)
+                    | ((self.deltas_ > 0) & backend.isinf(self.deltas_))):
+                raise ValueError(
+                    "Input deltas contains NaN or positive infinity.")
             if self.deltas_.shape[0] != n_kernels:
                 raise ValueError("Inconsistent number of kernels.")
-            if (self.deltas.ndim == 2 and y.ndim == 2
+            if (self.deltas_.ndim == 2 and y.ndim == 2
                     and self.deltas_.shape[1] != y.shape[1]):
                 raise ValueError("Inconsistent number of targets.")
             if self.deltas_.ndim == 1:

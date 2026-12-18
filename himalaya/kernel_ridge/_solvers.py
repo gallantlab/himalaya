@@ -589,9 +589,8 @@ def solve_weighted_kernel_ridge_eigenvalues(
 
         K = sum_i exp(deltas[i]) Ks[i]
 
-    Targets whose kernel weights ``exp(deltas)`` are proportional (i.e. share
-    the same normalized kernel weights ``exp(deltas) / sum(exp(deltas))`` up to
-    ``deltas_tol``) share the same normalized kernel ``K_g``. Depending on
+    Targets whose effective kernel weights ``exp(deltas)`` are proportional up
+    to ``deltas_tol`` share the same normalized kernel ``K_g``. Depending on
     ``method`` and the number of distinct ``(scale, alpha)`` shifts in the
     group, each group is solved either via per-shift Cholesky factorizations or
     via a single kernel eigendecomposition.
@@ -635,17 +634,17 @@ def solve_weighted_kernel_ridge_eigenvalues(
     random_state : int, or None
         Random generator seed. Not used.
     deltas_tol : float >= 0 or None
-        L-infinity tolerance on normalized kernel weights
-        ``exp(deltas) / sum(exp(deltas))`` for grouping targets together.
-        If None, uses ``16 * finfo(dtype).eps``. Set to 0 for strict exact
-        grouping.
+        Relative L-infinity tolerance on kernel-norm-weighted shares for
+        grouping targets together. If None, uses ``16 * finfo(dtype).eps``. Set
+        to 0 for strict exact grouping.
 
     Returns
     -------
     dual_weights : array of shape (n_samples, n_targets)
         Kernel ridge coefficients (stored on CPU memory).
     intercept : array of shape (n_targets,)
-        Intercept. Only returned when fit_intercept is True.
+        Intercept (stored on CPU memory). Only returned when fit_intercept is
+        True.
     """
     backend = get_backend()
 
@@ -661,67 +660,114 @@ def solve_weighted_kernel_ridge_eigenvalues(
     if fit_intercept:
         Ks, Y, Ks_rows, Y_offset = _helper_intercept(Ks, Y)
 
-    n_kernels, n_samples, _ = Ks.shape
-    _, n_targets = Y.shape
-    device = getattr(Ks, "device", None)
+    deltas_np = backend.to_numpy(deltas)
+    del deltas
+    alpha_np = backend.to_numpy(alpha).astype(np.float64, copy=False)
 
     ###########################################################################
-    # Decompose exp(deltas[:, t]) = scales[t] * group_gammas[:, g] and group
-    # targets sharing proportional kernel weights.
+    # Compute base-kernel norms and group targets with proportional weights.
+    kernel_norms_np = _compute_base_kernel_norms(Ks, Ks_rows)
     group_gammas_np, scales_np, inverse_np = _group_deltas(
-        backend.to_numpy(deltas), deltas_tol=deltas_tol)
-    alpha_np = backend.to_numpy(alpha)
+        deltas_np, deltas_tol=deltas_tol, kernel_norms_np=kernel_norms_np)
 
-    dual_weights = backend.zeros_like(Ks, shape=(n_samples, n_targets),
-                                      device="cpu")
-    Y_offset_cpu = backend.to_cpu(Y_offset) if fit_intercept else None
-    intercept = backend.copy(Y_offset_cpu) if fit_intercept else None
+    ctx = _GroupedSolveContext(
+        backend=backend,
+        Ks=Ks,
+        Ks_rows=Ks_rows,
+        Y=Y,
+        Y_offset=Y_offset,
+        alpha=alpha,
+        alpha_np=alpha_np,
+        group_gammas_np=group_gammas_np,
+        scales_np=scales_np,
+        kernel_norms_np=kernel_norms_np,
+        method=method,
+        fit_intercept=fit_intercept,
+        negative_eigenvalues=negative_eigenvalues,
+        n_targets_batch=n_targets_batch,
+        deltas_tol=deltas_tol,
+    )
 
-    if method in ("eigh", "svd"):
-        _solve_groups_with_eigendecomp(
-            Ks=Ks,
-            Ks_rows=Ks_rows,
-            Y=Y,
-            scales=backend.asarray_like(scales_np, Ks),
-            alpha=alpha,
-            group_gammas_np=group_gammas_np,
-            scales_np=scales_np,
-            inverse_np=inverse_np,
-            Y_offset_cpu=Y_offset_cpu,
-            dual_weights=dual_weights,
-            intercept=intercept,
-            method=method,
-            fit_intercept=fit_intercept,
-            negative_eigenvalues=negative_eigenvalues,
-            n_targets_batch=n_targets_batch,
-            device=device,
-        )
-    else:
-        _solve_groups_hybrid(
-            Ks=Ks,
-            Ks_rows=Ks_rows,
-            Y=Y,
-            scales=backend.asarray_like(scales_np, Ks),
-            alpha=alpha,
-            group_gammas_np=group_gammas_np,
-            scales_np=scales_np,
-            inverse_np=inverse_np,
-            alpha_np=alpha_np,
-            Y_offset_cpu=Y_offset_cpu,
-            dual_weights=dual_weights,
-            intercept=intercept,
-            method=method,
-            fit_intercept=fit_intercept,
-            negative_eigenvalues=negative_eigenvalues,
-            n_targets_batch=n_targets_batch,
-            deltas_tol=deltas_tol,
-            device=device,
-        )
+    ###########################################################################
+    # Partition targets by group and solve one grouped kernel at a time.
+    group_splits = _build_group_splits(
+        inverse_np, group_gammas_np.shape[1], ctx.n_targets)
+    if method == "auto":
+        ctx.remaining_multi_shifts = _count_multi_shift_work(
+            group_splits, ctx.n_targets, scales_np, alpha_np,
+            ctx.min_chol_shifts)
+
+    for g, group_targets in group_splits:
+        _solve_single_group(ctx, g, group_targets)
 
     if fit_intercept:
-        return dual_weights, intercept
+        return ctx.dual_weights, ctx.intercept
     else:
-        return dual_weights
+        return ctx.dual_weights
+
+
+class _GroupedSolveContext:
+    """Shared state and precision constants for grouped weighted kernel solves."""
+
+    def __init__(self, backend, Ks, Ks_rows, Y, Y_offset, alpha, alpha_np,
+                 group_gammas_np, scales_np, kernel_norms_np, method,
+                 fit_intercept, negative_eigenvalues, n_targets_batch,
+                 deltas_tol):
+        self.backend = backend
+        self.Ks = Ks
+        self.Ks_rows = Ks_rows
+        self.Y = Y
+        self.alpha = alpha
+        self.alpha_np = alpha_np
+        self.group_gammas_np = group_gammas_np
+        self.scales_np = scales_np
+        self.kernel_norms_np = kernel_norms_np
+        self.method = method
+        self.negative_eigenvalues = negative_eigenvalues
+        self.n_targets_batch = n_targets_batch
+
+        self.n_kernels, self.n_samples, _ = Ks.shape
+        _, self.n_targets = Y.shape
+        self.n_groups = group_gammas_np.shape[1]
+        self.device = getattr(Ks, "device", None)
+
+        Ks_dtype_np = np.dtype(backend.to_numpy(Ks[0, :1, :1]).dtype)
+        finfo = np.finfo(Ks_dtype_np)
+        self.dtype_str = str(Ks_dtype_np)
+        self.eps = float(finfo.eps)
+        self.tiny = float(getattr(finfo, "smallest_normal", finfo.tiny))
+        self.max_float = float(finfo.max)
+        self.shift_rtol = 0.0 if deltas_tol == 0 else 16.0 * self.eps
+        self.min_chol_shifts = (
+            6 if backend.name in ("torch_cuda", "cupy") else 4)
+        self.remaining_multi_shifts = 0
+
+        self.group_gammas = backend.asarray_like(group_gammas_np, Ks)
+        self.Ks_flat = Ks.reshape(
+            self.n_kernels, self.n_samples * self.n_samples)
+
+        self.dual_weights = backend.zeros_like(
+            Ks, shape=(self.n_samples, self.n_targets), device="cpu")
+        self.Y_offset_cpu = (
+            backend.to_cpu(Y_offset) if fit_intercept else None)
+        self.intercept = (
+            backend.to_cpu(backend.copy(Y_offset)) if fit_intercept else None)
+
+        self.workspace = None
+        self.base_psd = None
+        if method in ("auto", "cholesky"):
+            self.workspace = _CholeskyWorkspace(Ks[0], backend)
+            if self.n_groups > self.n_kernels:
+                used_kernels = np.any(group_gammas_np > 0, axis=1)
+                self.base_psd = _certify_base_kernels_psd(
+                    Ks=Ks,
+                    kernel_norms_np=kernel_norms_np,
+                    used_kernels=used_kernels,
+                    negative_eigenvalues=negative_eigenvalues,
+                    workspace=self.workspace,
+                    eps=self.eps,
+                    tiny=self.tiny,
+                )
 
 
 def _validate_eigenvalues_inputs(Ks, Y, deltas, alpha, method,
@@ -761,49 +807,102 @@ def _validate_eigenvalues_inputs(Ks, Y, deltas, alpha, method,
     return Ks, Y, deltas, alpha
 
 
-def _group_deltas(deltas_np, deltas_tol=None):
-    """Group targets whose kernel weights exp(deltas) are proportional.
+def _compute_base_kernel_norms(Ks, Ks_rows):
+    """Compute overflow-safe Frobenius (plus centering-row) norms per kernel."""
+    n_kernels, n_samples, _ = Ks.shape
+    sqrt_n = np.sqrt(max(n_samples, 1))
+    norms = np.empty(n_kernels, dtype=np.float64)
+    for k in range(n_kernels):
+        norm_k = _safe_frobenius_norm(Ks[k])
+        if Ks_rows is not None:
+            norm_k += sqrt_n * _safe_frobenius_norm(Ks_rows[k])
+        norms[k] = norm_k
+    return norms
+
+
+def _safe_frobenius_norm(arr):
+    """Compute L2 / Frobenius norm without float32 squaring overflow."""
+    backend = get_backend()
+    max_val = float(backend.to_numpy(backend.max(backend.abs(arr))))
+    if not np.isfinite(max_val) or max_val == 0.0:
+        return max_val
+    if max_val > 1e14:
+        return max_val * float(backend.to_numpy(backend.norm(arr / max_val)))
+    return float(backend.to_numpy(backend.norm(arr)))
+
+
+def _group_deltas(deltas_np, deltas_tol=None, kernel_norms_np=None):
+    """Group targets whose effective kernel weights exp(deltas) are proportional.
 
     Decompose ``exp(deltas[:, t]) = scales[t] * group_gammas[:, inverse[t]]``
-    where each column of ``group_gammas`` is non-negative and sums to 1.
-    Targets whose normalized kernel weights agree within ``deltas_tol`` in
-    L-infinity norm are assigned to the same group so that their normalized
-    weighted kernel only needs to be diagonalized once.
+    where targets whose kernel-norm-weighted shares agree within ``deltas_tol``
+    in L-infinity norm are merged into the same group.
 
     Parameters
     ----------
     deltas_np : numpy.ndarray of shape (n_kernels, n_targets)
         Log kernel weights on CPU.
     deltas_tol : float >= 0 or None
-        L-infinity tolerance on normalized kernel weights
-        ``exp(deltas) / sum(exp(deltas))`` for merging targets into the same
-        group. If None, uses ``16 * finfo(dtype).eps``. Set to 0 for strict
-        bitwise grouping.
+        L-infinity tolerance on normalized kernel weights for merging targets
+        into the same group. If None, uses ``16 * finfo(dtype).eps``. Set to 0
+        for strict bitwise grouping.
+    kernel_norms_np : numpy.ndarray of shape (n_kernels, ) or None
+        Optional per-kernel Frobenius norms so tolerance merging bounds the
+        relative perturbation ``||dK_t||_F / ||K_t||_F`` across unequal kernel
+        scales.
 
     Returns
     -------
     group_gammas : numpy.ndarray of shape (n_kernels, n_groups)
-        Normalized kernel weights for each group (columns sum to 1).
+        Kernel combination weights for each group (in ``deltas_np.dtype``).
     scales : numpy.ndarray of shape (n_targets, )
-        Per-target total kernel weight ``sum_i exp(deltas[i, t])``.
+        Per-target total scale in ``float64``.
     inverse : numpy.ndarray of shape (n_targets, )
         Group index in ``[0, n_groups)`` for each target.
     """
+    in_dtype = deltas_np.dtype
     if deltas_tol is None:
-        deltas_tol = 16 * np.finfo(deltas_np.dtype).eps
+        deltas_tol = 16.0 * float(np.finfo(in_dtype).eps)
 
-    gammas, scales = _normalize_deltas(deltas_np)
-    group_gammas, inverse = _merge_close_gammas(gammas, deltas_tol=deltas_tol)
-    return group_gammas, scales, inverse
+    has_custom_norms = False
+    rel_norms = None
+    if kernel_norms_np is not None:
+        norms = np.asarray(kernel_norms_np, dtype=np.float64)
+        if np.all(np.isfinite(norms)) and np.any(norms > 0.0):
+            has_custom_norms = True
+            pos_med = float(np.median(norms[norms > 0.0]))
+            rel_norms = np.where(norms > 0.0, norms / pos_med, 0.0)
+
+    eff_gammas, eff_scales = _normalize_deltas(
+        deltas_np, rel_norms=rel_norms)
+    group_eff_gammas, inverse = _merge_close_gammas(
+        eff_gammas, deltas_tol=deltas_tol)
+
+    if not has_custom_norms:
+        return (
+            group_eff_gammas.astype(in_dtype, copy=False),
+            eff_scales,
+            inverse,
+        )
+
+    return _unscale_grouped_gammas(
+        group_eff_gammas, eff_scales, inverse, rel_norms, in_dtype)
 
 
-def _normalize_deltas(deltas_np):
-    """Decompose exp(deltas_np) into normalized gammas and total scales."""
+def _normalize_deltas(deltas_np, rel_norms=None):
+    """Decompose exp(deltas_np) into float64 normalized shares and scales."""
     n_kernels, n_targets = deltas_np.shape
-    dtype = deltas_np.dtype
+    gammas = np.full((n_kernels, n_targets), 1.0 / n_kernels, dtype=np.float64)
+    scales = np.zeros(n_targets, dtype=np.float64)
 
-    gammas = np.full((n_kernels, n_targets), 1.0 / n_kernels, dtype=dtype)
-    scales = np.zeros(n_targets, dtype=dtype)
+    zero_kernels = (
+        (rel_norms <= 0.0) if rel_norms is not None
+        else np.zeros(n_kernels, dtype=bool))
+    log_rel_norms = (
+        np.where(
+            zero_kernels, -np.inf,
+            np.log(np.where(zero_kernels, 1.0, rel_norms)))
+        if rel_norms is not None else None)
 
     # Classify columns while keeping NaN > +inf > all-(-inf) > finite precedence.
     nan_cols = np.any(np.isnan(deltas_np), axis=0)
@@ -816,26 +915,67 @@ def _normalize_deltas(deltas_np):
         scales[nan_cols] = np.nan
 
     if np.any(posinf_cols):
-        inf_mask = posinf_entries[:, posinf_cols].astype(dtype)
+        inf_mask = posinf_entries[:, posinf_cols].astype(np.float64)
+        if rel_norms is not None:
+            weighted_inf = inf_mask * rel_norms[:, None]
+            w_sum = np.sum(weighted_inf, axis=0, keepdims=True)
+            use_weighted = w_sum[0] > 0.0
+            if np.any(use_weighted):
+                inf_mask[:, use_weighted] = weighted_inf[:, use_weighted]
         gammas[:, posinf_cols] = (
-            inf_mask / np.sum(inf_mask, axis=0, keepdims=True)
-        ).astype(dtype, copy=False)
+            inf_mask / np.sum(inf_mask, axis=0, keepdims=True))
         scales[posinf_cols] = np.inf
 
     if np.any(finite_cols):
-        d_fin = deltas_np[:, finite_cols]
+        d_fin = deltas_np[:, finite_cols].astype(np.float64)
+        if log_rel_norms is not None:
+            d_fin = d_fin + log_rel_norms[:, None]
         d_max = np.max(d_fin, axis=0, keepdims=True)
-        with np.errstate(over="ignore", under="ignore"):
-            weights = np.exp(d_fin - d_max)
-            weight_sum = np.sum(weights, axis=0, keepdims=True)
-            gammas[:, finite_cols] = (
-                weights / weight_sum
-            ).astype(dtype, copy=False)
-            scales[finite_cols] = np.exp(
-                d_max[0] + np.log(weight_sum[0])
-            ).astype(dtype, copy=False)
+        active = d_max[0] > -np.inf
+        if np.any(active):
+            d_act = d_fin[:, active]
+            d_act_max = d_max[:, active]
+            with np.errstate(over="ignore", under="ignore"):
+                weights = np.exp(d_act - d_act_max)
+                weight_sum = np.sum(weights, axis=0, keepdims=True)
+                active_cols = np.flatnonzero(finite_cols)[active]
+                gammas[:, active_cols] = weights / weight_sum
+                scales[active_cols] = np.exp(
+                    d_act_max[0] + np.log(weight_sum[0]))
 
     return gammas, scales
+
+
+def _unscale_grouped_gammas(group_eff_gammas, eff_scales, inverse, rel_norms,
+                            in_dtype):
+    """Map norm-weighted group shares back to raw kernel combination weights."""
+    n_kernels, n_groups = group_eff_gammas.shape
+    tiny_in = float(getattr(
+        np.finfo(in_dtype), "smallest_normal", np.finfo(in_dtype).tiny))
+    zero_kernels = rel_norms <= 0.0
+
+    group_weights_64 = np.zeros((n_kernels, n_groups), dtype=np.float64)
+    scale_mult = np.ones(n_groups, dtype=np.float64)
+
+    for g in range(n_groups):
+        col = group_eff_gammas[:, g]
+        pos_k = (col > 0.0) & (~zero_kernels)
+        if not np.any(pos_k):
+            group_weights_64[:, g] = col
+            continue
+        r_act = rel_norms[pos_k]
+        mid_g = np.sqrt(np.min(r_act) * np.max(r_act))
+        raw_w = col[pos_k] * (mid_g / r_act)
+        w_sum = float(np.sum(raw_w))
+        if float(np.min(raw_w)) / w_sum >= tiny_in:
+            group_weights_64[pos_k, g] = raw_w / w_sum
+            scale_mult[g] = w_sum / mid_g
+        else:
+            group_weights_64[pos_k, g] = raw_w
+            scale_mult[g] = 1.0 / mid_g
+
+    scales_64 = eff_scales * scale_mult[inverse]
+    return group_weights_64.astype(in_dtype, copy=False), scales_64, inverse
 
 
 def _merge_close_gammas(gammas, deltas_tol):
@@ -904,384 +1044,261 @@ def _merge_close_gammas(gammas, deltas_tol):
     return group_gammas_64.astype(dtype, copy=False), cluster_of_uniq[uniq_inv]
 
 
-def _solve_groups_with_eigendecomp(
-        Ks, Ks_rows, Y, scales, alpha, group_gammas_np, scales_np, inverse_np,
-        Y_offset_cpu, dual_weights, intercept, method, fit_intercept,
-        negative_eigenvalues, n_targets_batch, device):
-    """Diagonalize every grouped kernel and solve all targets via spectral filters."""
-    backend = get_backend()
-    n_kernels, n_samples, _ = Ks.shape
-    _, n_targets = Y.shape
-    n_groups = group_gammas_np.shape[1]
-
-    group_gammas = backend.asarray_like(group_gammas_np, Ks)
-    Ks_flat = Ks.reshape(n_kernels, n_samples * n_samples)
-
-    for g, has_pos_scale, group_targets in _iter_groups(
-            inverse_np, scales_np, n_groups):
-        K_group = backend.matmul(group_gammas[:, g], Ks_flat).reshape(
-            n_samples, n_samples)
-        eig_decomp = _diagonalize_group_kernel(
-            K_group, method=method, negative_eigenvalues=negative_eigenvalues,
-            has_positive_scale=has_pos_scale)
-        del K_group
-
-        K_group_rows = (
-            backend.matmul(group_gammas[:, g], Ks_rows)
-            if fit_intercept else None)
-        _solve_group_with_eigendecomp(
-            eig_decomp=eig_decomp,
-            K_group_rows=K_group_rows,
-            Y=Y,
-            scales=scales,
-            alpha=alpha,
-            Y_offset_cpu=Y_offset_cpu,
-            dual_weights=dual_weights,
-            intercept=intercept,
-            group_targets=group_targets,
-            n_targets=n_targets,
-            n_targets_batch=n_targets_batch,
-            device=device,
-        )
-
-
-def _solve_groups_hybrid(
-        Ks, Ks_rows, Y, scales, alpha, group_gammas_np, scales_np, inverse_np,
-        alpha_np, Y_offset_cpu, dual_weights, intercept, method, fit_intercept,
-        negative_eigenvalues, n_targets_batch, deltas_tol, device):
-    """Solve each group via per-shift Cholesky or eigendecomposition."""
-    backend = get_backend()
-    n_kernels, n_samples, _ = Ks.shape
-    _, n_targets = Y.shape
-    n_groups = group_gammas_np.shape[1]
-
-    Ks_dtype_np = np.dtype(backend.to_numpy(Ks[0, :1, :1]).dtype)
-    finfo = np.finfo(Ks_dtype_np)
-    eps = float(finfo.eps)
-    tiny = float(getattr(finfo, "smallest_normal", finfo.tiny))
-    max_float = float(finfo.max)
-    shift_rtol = 0.0 if deltas_tol == 0 else 16.0 * eps
-
-    group_gammas = backend.asarray_like(group_gammas_np, Ks)
-    Ks_flat = Ks.reshape(n_kernels, n_samples * n_samples)
-
-    workspace = _CholeskyWorkspace(Ks[0], backend)
-    base_psd = None
-    if n_groups > n_kernels:
-        used_kernels = np.any(group_gammas_np > 0, axis=1)
-        base_psd = _certify_base_kernels_psd(
-            Ks=Ks,
-            Ks_rows=Ks_rows,
-            used_kernels=used_kernels,
-            negative_eigenvalues=negative_eigenvalues,
-            workspace=workspace,
-            eps=eps,
-            tiny=tiny,
-        )
-
+def _build_group_splits(inverse_np, n_groups, n_targets):
+    """Return list of (group_index, group_targets_or_None) for non-empty groups."""
     if n_groups == 1:
-        group_splits = [(0, None, n_targets)]
-        remaining_gt3_targets = n_targets if n_targets > 3 else 0
-    else:
-        order = np.argsort(inverse_np, kind="mergesort")
-        counts = np.bincount(inverse_np, minlength=n_groups)
-        starts = np.concatenate([[0], np.cumsum(counts)])
-        group_splits = []
-        for g in range(n_groups):
-            lo, hi = int(starts[g]), int(starts[g + 1])
-            if hi > lo:
-                group_splits.append((g, order[lo:hi], hi - lo))
-        remaining_gt3_targets = int(np.sum(counts[counts > 3]))
+        return [(0, None)]
 
-    for g, group_targets, n_group_targets in group_splits:
-        scales_g, alphas_g = _extract_group_scales_and_alphas(
-            group_targets, n_targets, scales_np, alpha_np)
-        nan_mask = np.isnan(scales_g) | np.isnan(alphas_g)
-        valid = ~nan_mask
-        has_pos_scale = bool(np.any(scales_g[valid] > 0.0))
+    order = np.argsort(inverse_np, kind="mergesort")
+    counts = np.bincount(inverse_np, minlength=n_groups)
+    starts = np.concatenate([[0], np.cumsum(counts)])
+    splits = []
+    for g in range(n_groups):
+        lo, hi = int(starts[g]), int(starts[g + 1])
+        if hi > lo:
+            splits.append((g, order[lo:hi]))
+    return splits
 
-        # Fast path when the entire group has zero scale or NaN: no kernel work.
-        if (not has_pos_scale
-                and np.all(alphas_g[valid] > 0.0)
-                and np.all(np.isfinite(alphas_g[valid]))):
-            _write_trivial_group_targets(
-                nan_targets=_global_indices(group_targets, nan_mask),
-                zero_targets=_global_indices(group_targets, valid),
-                Y=Y,
-                alpha=alpha,
-                Y_offset_cpu=Y_offset_cpu,
-                dual_weights=dual_weights,
-                intercept=intercept,
-                n_targets_batch=n_targets_batch,
-                device=device,
-            )
-            if n_group_targets > 3:
-                remaining_gt3_targets -= n_group_targets
+
+def _count_multi_shift_work(group_splits, n_targets, scales_np, alpha_np,
+                            min_chol_shifts):
+    """Count total unique shifts across groups that have > min_chol_shifts shifts."""
+    total_multi_shifts = 0
+    for _, group_targets in group_splits:
+        n_group = n_targets if group_targets is None else len(group_targets)
+        if n_group <= min_chol_shifts:
             continue
+        k_est = _estimate_group_unique_shifts(
+            group_targets, n_targets, scales_np, alpha_np)
+        if k_est > min_chol_shifts:
+            total_multi_shifts += k_est
+    return total_multi_shifts
 
-        K_group = backend.matmul(group_gammas[:, g], Ks_flat).reshape(
-            n_samples, n_samples)
-        K_group_rows = (
-            backend.matmul(group_gammas[:, g], Ks_rows)
-            if fit_intercept else None)
 
-        gammas_g_64 = group_gammas_np[:, g].astype(np.float64, copy=False)
-        psd_ok, kernel_norm_g, jitter_g, checked_directly = _check_group_psd(
-            K_group=K_group,
-            K_group_rows=K_group_rows,
-            gammas_g_64=gammas_g_64,
-            base_psd=base_psd,
-            negative_eigenvalues=negative_eigenvalues,
-            workspace=workspace,
-            eps=eps,
-            tiny=tiny,
+def _estimate_group_unique_shifts(group_targets, n_targets, scales_np,
+                                  alpha_np):
+    """Estimate number of distinct positive finite shifts in a group on CPU."""
+    scales_g, alphas_g = _extract_group_scales_and_alphas(
+        group_targets, n_targets, scales_np, alpha_np)
+    pos = (
+        np.isfinite(scales_g)
+        & np.isfinite(alphas_g)
+        & (scales_g > 0.0)
+        & (alphas_g > 0.0)
+    )
+    if not np.any(pos):
+        return 0
+    with np.errstate(over="ignore"):
+        shifts = alphas_g[pos] / scales_g[pos]
+    return int(len(np.unique(shifts)))
+
+
+def _solve_single_group(ctx, g, group_targets):
+    """Solve one grouped kernel via trivial shortcut, Cholesky, or eigendecomp."""
+    scales_g, alphas_g = _extract_group_scales_and_alphas(
+        group_targets, ctx.n_targets, ctx.scales_np, ctx.alpha_np)
+    nan_mask = (
+        np.isnan(scales_g)
+        | np.isnan(alphas_g)
+        | (np.isinf(scales_g) & np.isinf(alphas_g))
+    )
+    valid = ~nan_mask
+    has_pos_scale = bool(np.any((scales_g[valid] > 0.0)
+                                & ~np.isinf(alphas_g[valid])))
+
+    # Fast path across all methods when every valid target has scale == 0 or
+    # alpha == +inf: w = Y / alpha and intercept = Y_offset with 0 kernel ops.
+    if not has_pos_scale and np.all(alphas_g[valid] > 0.0):
+        _write_trivial_group_targets(
+            ctx=ctx,
+            nan_targets=_global_indices(group_targets, nan_mask),
+            zero_targets=_global_indices(group_targets, valid),
         )
+        return
+
+    K_group = ctx.backend.matmul(
+        ctx.group_gammas[:, g], ctx.Ks_flat).reshape(
+            ctx.n_samples, ctx.n_samples)
+    K_group_rows = (
+        ctx.backend.matmul(ctx.group_gammas[:, g], ctx.Ks_rows)
+        if ctx.Ks_rows is not None else None)
+
+    eig_decomp = None
+    if ctx.method in ("auto", "cholesky"):
+        n_group = (ctx.n_targets
+                   if group_targets is None else len(group_targets))
+        k_est = (
+            _estimate_group_unique_shifts(
+                group_targets, ctx.n_targets, ctx.scales_np, ctx.alpha_np)
+            if ctx.method == "auto" and n_group > ctx.min_chol_shifts else 0)
+
+        weights_g_64 = ctx.group_gammas_np[:, g].astype(np.float64, copy=False)
+        psd_ok, strict_spd, kernel_norm_g, jitter_g = _check_group_psd(
+            ctx, K_group, K_group_rows, weights_g_64)
 
         plan = None
         if psd_ok:
             plan = _classify_group_shifts(
+                ctx=ctx,
                 group_targets=group_targets,
                 scales_g=scales_g,
                 alphas_g=alphas_g,
                 nan_mask=nan_mask,
                 valid=valid,
+                strict_spd=strict_spd,
                 kernel_norm_g=kernel_norm_g,
                 jitter_g=jitter_g,
-                negative_eigenvalues=negative_eigenvalues,
-                eps=eps,
-                max_float=max_float,
-                shift_rtol=shift_rtol,
             )
 
-        eig_decomp = None
         solver_choice = "eigh"
         if plan is not None:
             solver_choice, eig_decomp = _choose_group_solver(
+                ctx=ctx,
                 K_group=K_group,
                 k_g=len(plan["unique_shifts"]),
-                n_samples=n_samples,
-                method=method,
-                backend=backend,
-                device=device,
-                dtype_str=str(Ks_dtype_np),
-                remaining_gt3_targets=remaining_gt3_targets,
-                base_psd_ran=(base_psd is not None),
-                checked_directly=checked_directly,
-                calib_shift=0.0 if negative_eigenvalues == "error" else jitter_g,
-                negative_eigenvalues=negative_eigenvalues,
+                strict_spd=strict_spd,
+                kernel_norm_g=kernel_norm_g,
+                jitter_g=jitter_g,
                 has_pos_scale=has_pos_scale,
-                workspace=workspace,
             )
 
-        if n_group_targets > 3:
-            remaining_gt3_targets -= n_group_targets
+        if k_est > ctx.min_chol_shifts:
+            ctx.remaining_multi_shifts -= k_est
 
         if solver_choice == "cholesky":
-            solved = _try_solve_group_cholesky(
-                K_group=K_group,
-                K_group_rows=K_group_rows,
-                Y=Y,
-                scales=scales,
-                alpha=alpha,
-                Y_offset_cpu=Y_offset_cpu,
-                dual_weights=dual_weights,
-                intercept=intercept,
-                plan=plan,
-                workspace=workspace,
-                n_targets=n_targets,
-                n_targets_batch=n_targets_batch,
-                device=device,
-            )
-            if solved:
+            if _try_solve_group_cholesky(ctx, K_group, K_group_rows, plan):
                 del K_group
-                continue
+                return
 
-        if eig_decomp is None:
-            eig_decomp = _diagonalize_group_kernel(
-                K_group, method="eigh",
-                negative_eigenvalues=negative_eigenvalues,
-                has_positive_scale=has_pos_scale)
-        del K_group
+    diag_method = "svd" if ctx.method == "svd" else "eigh"
+    if eig_decomp is None:
+        eig_decomp = _diagonalize_group_kernel(
+            K_group, method=diag_method,
+            negative_eigenvalues=ctx.negative_eigenvalues,
+            has_positive_scale=has_pos_scale)
+    del K_group
 
-        _solve_group_with_eigendecomp(
-            eig_decomp=eig_decomp,
-            K_group_rows=K_group_rows,
-            Y=Y,
-            scales=scales,
-            alpha=alpha,
-            Y_offset_cpu=Y_offset_cpu,
-            dual_weights=dual_weights,
-            intercept=intercept,
-            group_targets=group_targets,
-            n_targets=n_targets,
-            n_targets_batch=n_targets_batch,
-            device=device,
-        )
+    _solve_group_with_eigendecomp(
+        ctx, eig_decomp, K_group_rows, group_targets, scales_g, alphas_g)
+    del eig_decomp
 
 
-def _iter_groups(inverse_np, scales_np, n_groups):
-    """Yield (group_index, has_positive_scale, group_targets_or_None)."""
-    if n_groups == 1:
-        yield 0, _has_positive_scale(scales_np), None
-        return
+def _certify_base_kernels_psd(Ks, kernel_norms_np, used_kernels,
+                              negative_eigenvalues, workspace, eps, tiny):
+    """Pre-certify base kernels (strict SPD and jittered PSD) via Cholesky."""
+    n_kernels = Ks.shape[0]
+    strict_ok = np.zeros(n_kernels, dtype=bool)
+    psd_ok = np.zeros(n_kernels, dtype=bool)
+    jitters = np.zeros(n_kernels, dtype=np.float64)
 
-    order = np.argsort(inverse_np, kind="mergesort")
-    counts = np.bincount(inverse_np, minlength=n_groups)
-    starts = np.concatenate([[0], np.cumsum(counts)])
-    for g in range(n_groups):
-        group_targets = order[int(starts[g]):int(starts[g + 1])]
-        yield g, _has_positive_scale(scales_np[group_targets]), group_targets
+    for k in range(n_kernels):
+        if not used_kernels[k]:
+            continue
+        norm_k = kernel_norms_np[k]
+        if not np.isfinite(norm_k):
+            continue
+        jitter_k = max(2.0 * eps * norm_k, tiny)
+        jitters[k] = jitter_k
+        if workspace.check_psd(Ks[k], -2.0 * jitter_k):
+            strict_ok[k] = True
+            psd_ok[k] = True
+        elif (negative_eigenvalues != "error"
+              and workspace.check_psd(Ks[k], jitter_k)):
+            psd_ok[k] = True
 
-
-def _has_positive_scale(scale_slice):
-    """Return True if any non-NaN scale is strictly positive."""
-    valid = scale_slice[~np.isnan(scale_slice)]
-    return bool(np.any(valid > 0))
-
-
-def _solve_group_with_eigendecomp(
-        eig_decomp, K_group_rows, Y, scales, alpha, Y_offset_cpu, dual_weights,
-        intercept, group_targets, n_targets, n_targets_batch, device):
-    """Solve one group's target batches using a precomputed eigendecomposition."""
-    backend = get_backend()
-    eigenvalues, V, min_ev, check_nan = eig_decomp
-    row_mean_proj = (
-        backend.matmul(K_group_rows, V) if K_group_rows is not None else None)
-
-    for batch_dev, batch_cpu in _iter_target_batches(
-            group_targets, n_targets, n_targets_batch, device):
-        weights_b, intercept_shift_b = _solve_eigen_ridge_batch(
-            eigenvalues=eigenvalues,
-            V=V,
-            Y_batch=Y[:, batch_dev],
-            scale_batch=_batch_or_skip(scales, batch_dev, 0),
-            alpha_batch=_batch_or_skip(alpha, batch_dev, 0),
-            min_ev=min_ev,
-            check_nan_targets=check_nan,
-            row_mean_proj=row_mean_proj,
-        )
-        dual_weights[:, batch_cpu] = backend.to_cpu(weights_b)
-        if intercept is not None:
-            intercept[batch_cpu] = (
-                Y_offset_cpu[batch_cpu] - backend.to_cpu(intercept_shift_b))
+    return {"strict_ok": strict_ok, "psd_ok": psd_ok, "jitters": jitters}
 
 
-def _iter_target_batches(group_targets, n_targets, n_targets_batch, device):
-    """Yield (batch_dev, batch_cpu) slices or index arrays for one group."""
-    backend = get_backend()
-    if group_targets is None:
-        step = n_targets if n_targets_batch is None else n_targets_batch
-        for start in range(0, n_targets, step):
-            batch = slice(start, min(start + step, n_targets))
-            yield batch, batch
-        return
+def _check_group_psd(ctx, K_group, K_group_rows, weights_g_64):
+    """Check positive semi-definiteness (strict SPD first, then jittered PSD)."""
+    if ctx.base_psd is not None:
+        active = weights_g_64 > 0.0
+        if np.any(active) and np.all(ctx.base_psd["psd_ok"][active]):
+            strict_spd = bool(np.all(ctx.base_psd["strict_ok"][active]))
+            kernel_norm_g = float(weights_g_64 @ ctx.kernel_norms_np)
+            jitter_g = (
+                0.0 if strict_spd else max(
+                    float(weights_g_64 @ ctx.base_psd["jitters"]) * 1.25,
+                    ctx.tiny))
+            return True, strict_spd, kernel_norm_g, jitter_g
 
-    step = len(group_targets) if n_targets_batch is None else n_targets_batch
-    for start in range(0, len(group_targets), step):
-        idx_np = group_targets[start:start + step]
-        idx_dev = backend.to_gpu(backend.asarray(idx_np), device=device)
-        yield idx_dev, backend.to_cpu(idx_dev)
+    kernel_norm_g = _safe_frobenius_norm(K_group)
+    if K_group_rows is not None:
+        kernel_norm_g += (
+            np.sqrt(max(ctx.n_samples, 1))
+            * _safe_frobenius_norm(K_group_rows))
+    if not np.isfinite(kernel_norm_g):
+        return False, False, np.nan, np.nan
+
+    jitter_g = max(2.0 * ctx.eps * kernel_norm_g, ctx.tiny)
+    if ctx.workspace.check_psd(K_group, -2.0 * jitter_g):
+        return True, True, kernel_norm_g, 0.0
+    if ctx.negative_eigenvalues == "error":
+        return False, False, kernel_norm_g, jitter_g
+
+    ok = ctx.workspace.check_psd(K_group, jitter_g)
+    return ok, False, kernel_norm_g, jitter_g
 
 
-def _choose_group_solver(
-        K_group, k_g, n_samples, method, backend, device, dtype_str,
-        remaining_gt3_targets, base_psd_ran, checked_directly, calib_shift,
-        negative_eigenvalues, has_pos_scale, workspace):
+def _choose_group_solver(ctx, K_group, k_g, strict_spd, kernel_norm_g,
+                         jitter_g, has_pos_scale):
     """Choose between Cholesky and eigh, calibrating hardware ratio once."""
-    if method == "cholesky" or k_g <= 3:
+    if ctx.method == "cholesky" or k_g <= ctx.min_chol_shifts:
         return "cholesky", None
-    if n_samples < 64:
-        return ("cholesky" if k_g <= 6 else "eigh"), None
+    if ctx.n_samples < 64:
+        return ("cholesky" if k_g <= 8 else "eigh"), None
 
-    half_octave = int(round(2.0 * np.log2(n_samples)))
-    cache_key = (backend.name, str(device), dtype_str, half_octave)
+    half_octave = int(round(2.0 * np.log2(ctx.n_samples)))
+    threads = _get_backend_threads(ctx.backend)
+    cache_key = (
+        ctx.backend.name, str(ctx.device), ctx.dtype_str, threads, half_octave)
     cached_ratio = _EIGH_CHOLESKY_RATIO_CACHE.get(cache_key)
     if cached_ratio is not None:
         return ("cholesky" if k_g <= cached_ratio else "eigh"), None
 
-    if remaining_gt3_targets <= 8:
+    if ctx.remaining_multi_shifts <= 2 * ctx.min_chol_shifts:
         return "cholesky", None
 
-    # One-shot live calibration reusing the eigh decomposition for this group.
-    if not base_psd_ran and not checked_directly:
-        workspace.check_psd(K_group, calib_shift)
+    # Do not calibrate global ratio on diagonal matrices where syevd skips QR.
+    diag_norm = _safe_frobenius_norm(ctx.backend.diagonal_view(K_group))
+    if kernel_norm_g <= 1.0001 * diag_norm:
+        return ("cholesky" if k_g <= 12 else "eigh"), None
 
-    workspace.sync()
-    t0 = time.perf_counter()
-    workspace.check_psd(K_group, calib_shift)
-    workspace.sync()
-    t_chol = time.perf_counter() - t0
+    calib_shift = (
+        max(2.0 * ctx.eps * kernel_norm_g, ctx.tiny)
+        if strict_spd else jitter_g)
+    n_chol_trials = (
+        2 if ctx.n_samples < 1024
+        and ctx.backend.name not in ("torch_cuda", "cupy") else 1)
+    t_chol = float("inf")
+    for _ in range(n_chol_trials):
+        ctx.workspace.sync()
+        t0 = time.perf_counter()
+        ctx.workspace.check_psd(K_group, calib_shift)
+        ctx.workspace.sync()
+        t_chol = min(t_chol, time.perf_counter() - t0)
 
+    calib_neg_ev = "zeros" if strict_spd else ctx.negative_eigenvalues
     t1 = time.perf_counter()
     eig_decomp = _diagonalize_group_kernel(
-        K_group, method="eigh", negative_eigenvalues=negative_eigenvalues,
+        K_group, method="eigh", negative_eigenvalues=calib_neg_ev,
         has_positive_scale=has_pos_scale)
-    workspace.sync()
+    ctx.workspace.sync()
     t_eigh = time.perf_counter() - t1
 
-    ratio = max(3.0, t_eigh / max(t_chol, 1e-9))
+    ratio = max(float(ctx.min_chol_shifts), t_eigh / max(t_chol, 1e-9))
     if len(_EIGH_CHOLESKY_RATIO_CACHE) >= _EIGH_CHOLESKY_CACHE_MAX_SIZE:
         _EIGH_CHOLESKY_RATIO_CACHE.pop(next(iter(_EIGH_CHOLESKY_RATIO_CACHE)))
     _EIGH_CHOLESKY_RATIO_CACHE[cache_key] = ratio
     return "eigh", eig_decomp
 
 
-def _certify_base_kernels_psd(Ks, Ks_rows, used_kernels, negative_eigenvalues,
-                              workspace, eps, tiny):
-    """Pre-certify base kernels via Cholesky so convex combinations need 0 checks."""
-    n_kernels = Ks.shape[0]
-    ok = np.zeros(n_kernels, dtype=bool)
-    norms = np.zeros(n_kernels, dtype=np.float64)
-    jitters = np.zeros(n_kernels, dtype=np.float64)
-
-    for k in range(n_kernels):
-        if not used_kernels[k]:
-            continue
-        K_rows_k = Ks_rows[k] if Ks_rows is not None else None
-        norm_k, jitter_k = _kernel_norm_and_jitter(Ks[k], K_rows_k, eps, tiny)
-        if not np.isfinite(norm_k):
-            continue
-        test_shift = 0.0 if negative_eigenvalues == "error" else jitter_k
-        if workspace.check_psd(Ks[k], test_shift):
-            ok[k] = True
-            norms[k] = norm_k
-            jitters[k] = jitter_k
-
-    return {"ok": ok, "norms": norms, "jitters": jitters}
-
-
-def _check_group_psd(K_group, K_group_rows, gammas_g_64, base_psd,
-                     negative_eigenvalues, workspace, eps, tiny):
-    """Check positive semi-definiteness and compute scale-invariant jitter."""
-    if base_psd is not None:
-        active = gammas_g_64 > 0
-        if np.any(active) and np.all(base_psd["ok"][active]):
-            kernel_norm_g = float(gammas_g_64 @ base_psd["norms"])
-            jitter_g = max(
-                float(gammas_g_64 @ base_psd["jitters"]) * 1.25, tiny)
-            return True, kernel_norm_g, jitter_g, False
-
-    kernel_norm_g, jitter_g = _kernel_norm_and_jitter(
-        K_group, K_group_rows, eps, tiny)
-    if not np.isfinite(kernel_norm_g):
-        return False, np.nan, np.nan, False
-
-    test_shift = 0.0 if negative_eigenvalues == "error" else jitter_g
-    ok = workspace.check_psd(K_group, test_shift)
-    return ok, kernel_norm_g, jitter_g, True
-
-
-def _kernel_norm_and_jitter(K_mat, K_rows, eps, tiny):
-    """Return scale-invariant Frobenius bound and roundoff jitter."""
-    backend = get_backend()
-    kernel_norm = float(backend.to_numpy(backend.norm(K_mat)))
-    if K_rows is not None:
-        row_norm = float(backend.to_numpy(backend.norm(K_rows, ord=2)))
-        kernel_norm += np.sqrt(K_mat.shape[0]) * row_norm
-    if not np.isfinite(kernel_norm):
-        return np.nan, np.nan
-    jitter = max(4.0 * eps * kernel_norm, tiny)
-    return kernel_norm, jitter
+def _get_backend_threads(backend):
+    """Return active CPU thread count for CPU backends, or 0 for GPU backends."""
+    if backend.name == "torch":
+        import torch
+        return int(torch.get_num_threads())
+    return 0
 
 
 def _extract_group_scales_and_alphas(group_targets, n_targets, scales_np,
@@ -1291,16 +1308,16 @@ def _extract_group_scales_and_alphas(group_targets, n_targets, scales_np,
     if scales_np.shape[0] == 1:
         scales_g = np.full(n_group, float(scales_np[0]), dtype=np.float64)
     elif group_targets is None:
-        scales_g = scales_np.astype(np.float64, copy=False)
+        scales_g = scales_np
     else:
-        scales_g = scales_np[group_targets].astype(np.float64, copy=False)
+        scales_g = scales_np[group_targets]
 
     if alpha_np.shape[0] == 1:
         alphas_g = np.full(n_group, float(alpha_np[0]), dtype=np.float64)
     elif group_targets is None:
-        alphas_g = alpha_np.astype(np.float64, copy=False)
+        alphas_g = alpha_np
     else:
-        alphas_g = alpha_np[group_targets].astype(np.float64, copy=False)
+        alphas_g = alpha_np[group_targets]
 
     return scales_g, alphas_g
 
@@ -1313,49 +1330,47 @@ def _global_indices(group_targets, local_mask):
     return group_targets[local_idx]
 
 
-def _classify_group_shifts(
-        group_targets, scales_g, alphas_g, nan_mask, valid, kernel_norm_g,
-        jitter_g, negative_eigenvalues, eps, max_float, shift_rtol):
+def _to_index_pair(idx_np, device):
+    """Create (device_indices, cpu_indices) without cross-GPU leaks or D2H syncs."""
+    backend = get_backend()
+    return (
+        backend.asarray(idx_np, device=device),
+        backend.asarray(idx_np, device="cpu"),
+    )
+
+
+def _classify_group_shifts(ctx, group_targets, scales_g, alphas_g, nan_mask,
+                           valid, strict_spd, kernel_norm_g, jitter_g):
     """Partition group targets into NaN, zero/asymptotic, and Cholesky shifts.
 
-    Returns None when Cholesky is inapplicable (infinite scales, non-positive or
-    infinite alphas, or positive shifts too close to zero compared to roundoff
-    jitter).
+    Returns None when Cholesky is inapplicable (infinite scales, non-positive
+    alphas, extreme subnormal/overflowing working-dtype scales, or shifts too
+    close to zero relative to roundoff jitter).
     """
-    if (np.any(np.isinf(scales_g[valid]))
-            or np.any(alphas_g[valid] <= 0.0)
-            or np.any(np.isinf(alphas_g[valid]))):
+    if np.any(np.isinf(scales_g[valid])) or np.any(alphas_g[valid] <= 0.0):
         return None
 
-    zero_mask = valid & (scales_g == 0.0)
-    pos_mask = valid & (scales_g > 0.0)
-    asymptotic_cutoff = min(
-        max(kernel_norm_g, 1.0) / (eps * eps), 0.1 * max_float)
+    inf_alpha = valid & np.isinf(alphas_g)
+    zero_mask = (valid & (scales_g == 0.0)) | inf_alpha
+    pos_mask = valid & (scales_g > 0.0) & (~inf_alpha)
+    asymptotic_cutoff = max(kernel_norm_g, ctx.tiny) / (ctx.eps * ctx.eps)
 
-    if negative_eigenvalues == "error":
+    if strict_spd or ctx.negative_eigenvalues == "error":
         min_shift_allowed = 0.0
-    elif negative_eigenvalues == "nan":
-        min_shift_allowed = 2.0 * jitter_g
+    elif ctx.negative_eigenvalues == "nan":
+        min_shift_allowed = 4.0 * jitter_g
     else:
-        min_shift_allowed = (10.0 if eps > 1e-10 else 1e4) * jitter_g
+        min_shift_allowed = (50.0 if ctx.eps > 1e-10 else 1e4) * jitter_g
 
     pos_local_idx = np.flatnonzero(pos_mask)
-    if len(pos_local_idx) > 0:
-        with np.errstate(over="ignore"):
-            raw_shifts = alphas_g[pos_local_idx] / scales_g[pos_local_idx]
-        asymp_local = raw_shifts > asymptotic_cutoff
-        if np.any(asymp_local):
-            zero_mask[pos_local_idx[asymp_local]] = True
-            keep = ~asymp_local
-            pos_local_idx = pos_local_idx[keep]
-            raw_shifts = raw_shifts[keep]
-
-        if len(pos_local_idx) > 0:
-            min_shift = float(np.min(raw_shifts))
-            if min_shift <= 0.0 or min_shift < min_shift_allowed:
-                return None
-    else:
-        raw_shifts = np.empty(0, dtype=np.float64)
+    with np.errstate(over="ignore"):
+        raw_shifts = alphas_g[pos_local_idx] / scales_g[pos_local_idx]
+    asymp_local = raw_shifts > asymptotic_cutoff
+    if np.any(asymp_local):
+        zero_mask[pos_local_idx[asymp_local]] = True
+        keep = ~asymp_local
+        pos_local_idx = pos_local_idx[keep]
+        raw_shifts = raw_shifts[keep]
 
     nan_targets = _global_indices(group_targets, nan_mask)
     zero_targets = _global_indices(group_targets, zero_mask)
@@ -1365,22 +1380,38 @@ def _classify_group_shifts(
             "nan_targets": nan_targets,
             "zero_targets": zero_targets,
             "pos_targets": np.empty(0, dtype=np.int64),
+            "pos_scales": np.empty(0, dtype=np.float64),
             "unique_shifts": np.empty(0, dtype=np.float64),
             "shift_bounds": np.zeros(1, dtype=np.int64),
             "is_contiguous": False,
         }
 
+    kept_scales = scales_g[pos_local_idx]
+    min_shift = float(np.min(raw_shifts))
+    max_shift = float(np.max(raw_shifts))
+    min_scale = float(np.min(kept_scales))
+    max_scale = float(np.max(kept_scales))
+    if (min_shift <= 0.0
+            or min_shift < min_shift_allowed
+            or max_shift > 0.1 * ctx.max_float
+            or (kernel_norm_g + max_shift) > 0.5 * ctx.max_float
+            or min_scale < ctx.tiny
+            or max_scale > 0.1 * ctx.max_float):
+        return None
+
     order = np.argsort(raw_shifts, kind="mergesort")
     sorted_shifts = raw_shifts[order]
     sorted_local = pos_local_idx[order]
+    sorted_scales = kept_scales[order]
     unique_shifts, shift_bounds = _merge_shift_clusters(
-        sorted_shifts, shift_rtol)
+        sorted_shifts, ctx.shift_rtol)
 
     is_contiguous = (
         group_targets is None
         and len(nan_targets) == 0
         and len(zero_targets) == 0
         and len(unique_shifts) == 1
+        and ctx.scales_np.shape[0] == 1
     )
     pos_targets = (
         None if is_contiguous else (
@@ -1391,6 +1422,7 @@ def _classify_group_shifts(
         "nan_targets": nan_targets,
         "zero_targets": zero_targets,
         "pos_targets": pos_targets,
+        "pos_scales": sorted_scales,
         "unique_shifts": unique_shifts,
         "shift_bounds": shift_bounds,
         "is_contiguous": is_contiguous,
@@ -1429,125 +1461,119 @@ def _merge_shift_clusters(sorted_shifts, shift_rtol):
     )
 
 
-def _try_solve_group_cholesky(
-        K_group, K_group_rows, Y, scales, alpha, Y_offset_cpu, dual_weights,
-        intercept, plan, workspace, n_targets, n_targets_batch, device):
+def _try_solve_group_cholesky(ctx, K_group, K_group_rows, plan):
     """Solve one group using Cholesky factorizations; return False on failure."""
-    backend = get_backend()
     unique_shifts = plan["unique_shifts"]
     bounds = plan["shift_bounds"]
 
     if plan["is_contiguous"]:
-        step = n_targets if n_targets_batch is None else n_targets_batch
-        workspace.reset()
-        workspace.factor(K_group, float(unique_shifts[0]))
-        if not workspace.succeeded():
+        step = (ctx.n_targets
+                if ctx.n_targets_batch is None else ctx.n_targets_batch)
+        ctx.workspace.reset()
+        ctx.workspace.factor(K_group, float(unique_shifts[0]))
+        if not ctx.workspace.succeeded():
             return False
-        for start in range(0, n_targets, step):
-            batch = slice(start, min(start + step, n_targets))
-            W_tilde = workspace.solve(Y[:, batch])
-            scale_b = _batch_or_skip(scales, batch, 0)
-            if intercept is not None:
-                shift_b = backend.matmul(K_group_rows[None, :], W_tilde)[0]
-                intercept[batch] = (
-                    Y_offset_cpu[batch] - backend.to_cpu(shift_b))
-            dual_weights[:, batch] = backend.to_cpu(W_tilde / scale_b[None, :])
+        inv_scale = float(1.0 / plan["pos_scales"][0])
+        for start in range(0, ctx.n_targets, step):
+            batch = slice(start, min(start + step, ctx.n_targets))
+            W_tilde = ctx.workspace.solve(ctx.Y[:, batch])
+            if ctx.intercept is not None:
+                shift_b = ctx.backend.matmul(K_group_rows[None, :], W_tilde)[0]
+                ctx.intercept[batch] = (
+                    ctx.Y_offset_cpu[batch] - ctx.backend.to_cpu(shift_b))
+            ctx.dual_weights[:, batch] = ctx.backend.to_cpu(
+                W_tilde * inv_scale)
+            del W_tilde
         return True
 
     pos_cpu = plan["pos_targets"]
+    pos_scales = plan["pos_scales"]
     n_pos = len(pos_cpu)
     if n_pos > 0:
-        step = n_pos if n_targets_batch is None else n_targets_batch
+        step = n_pos if ctx.n_targets_batch is None else ctx.n_targets_batch
         if n_pos <= step:
-            pos_dev = backend.to_gpu(backend.asarray(pos_cpu), device=device)
-            pos_idx_cpu = backend.to_cpu(pos_dev)
-            Y_group = Y[:, pos_dev]
-            W_group = backend.zeros_like(Y_group)
+            pos_dev, pos_idx_cpu = _to_index_pair(pos_cpu, ctx.device)
+            # Fancy indexing creates a fresh buffer; overwrite slices in-place
+            # to avoid allocating a second (n_samples, n_pos) tensor on GPU.
+            W_group = ctx.Y[:, pos_dev]
             shift_vec = (
-                backend.zeros_like(Y_group, shape=(n_pos, ))
-                if intercept is not None else None)
+                ctx.backend.zeros_like(W_group, shape=(n_pos, ))
+                if ctx.intercept is not None else None)
 
-            workspace.reset()
+            ctx.workspace.reset()
             for shift_val, s_lo, s_hi in zip(
                     unique_shifts, bounds[:-1], bounds[1:]):
                 lo, hi = int(s_lo), int(s_hi)
-                workspace.factor(K_group, float(shift_val))
-                W_tilde = workspace.solve(Y_group[:, lo:hi])
+                ctx.workspace.factor(K_group, float(shift_val))
+                W_tilde = ctx.workspace.solve(W_group[:, lo:hi])
                 W_group[:, lo:hi] = W_tilde
-                if intercept is not None:
-                    shift_vec[lo:hi] = backend.matmul(
+                if shift_vec is not None:
+                    shift_vec[lo:hi] = ctx.backend.matmul(
                         K_group_rows[None, :], W_tilde)[0]
+                del W_tilde
 
-            if not workspace.succeeded():
+            if not ctx.workspace.succeeded():
                 return False
 
-            scale_group = _batch_or_skip(scales, pos_dev, 0)
-            W_group /= scale_group[None, :]
-            dual_weights[:, pos_idx_cpu] = backend.to_cpu(W_group)
-            if intercept is not None:
-                intercept[pos_idx_cpu] = (
-                    Y_offset_cpu[pos_idx_cpu] - backend.to_cpu(shift_vec))
+            scale_dev = ctx.backend.asarray_like(pos_scales, W_group)
+            W_group /= scale_dev[None, :]
+            ctx.dual_weights[:, pos_idx_cpu] = ctx.backend.to_cpu(W_group)
+            if ctx.intercept is not None:
+                ctx.intercept[pos_idx_cpu] = (
+                    ctx.Y_offset_cpu[pos_idx_cpu]
+                    - ctx.backend.to_cpu(shift_vec))
+            del W_group
         else:
             for shift_val, s_lo, s_hi in zip(
                     unique_shifts, bounds[:-1], bounds[1:]):
                 lo, hi = int(s_lo), int(s_hi)
-                workspace.reset()
-                workspace.factor(K_group, float(shift_val))
-                if not workspace.succeeded():
+                ctx.workspace.reset()
+                ctx.workspace.factor(K_group, float(shift_val))
+                if not ctx.workspace.succeeded():
                     return False
                 for start in range(lo, hi, step):
-                    sub_cpu = pos_cpu[start:min(start + step, hi)]
-                    sub_dev = backend.to_gpu(
-                        backend.asarray(sub_cpu), device=device)
-                    sub_idx_cpu = backend.to_cpu(sub_dev)
-                    W_tilde = workspace.solve(Y[:, sub_dev])
-                    scale_b = _batch_or_skip(scales, sub_dev, 0)
-                    if intercept is not None:
-                        shift_b = backend.matmul(
+                    end = min(start + step, hi)
+                    sub_dev, sub_idx_cpu = _to_index_pair(
+                        pos_cpu[start:end], ctx.device)
+                    W_tilde = ctx.workspace.solve(ctx.Y[:, sub_dev])
+                    if ctx.intercept is not None:
+                        shift_b = ctx.backend.matmul(
                             K_group_rows[None, :], W_tilde)[0]
-                        intercept[sub_idx_cpu] = (
-                            Y_offset_cpu[sub_idx_cpu]
-                            - backend.to_cpu(shift_b))
-                    dual_weights[:, sub_idx_cpu] = backend.to_cpu(
-                        W_tilde / scale_b[None, :])
+                        ctx.intercept[sub_idx_cpu] = (
+                            ctx.Y_offset_cpu[sub_idx_cpu]
+                            - ctx.backend.to_cpu(shift_b))
+                    scale_b = ctx.backend.asarray_like(
+                        pos_scales[start:end], W_tilde)
+                    W_tilde /= scale_b[None, :]
+                    ctx.dual_weights[:, sub_idx_cpu] = ctx.backend.to_cpu(
+                        W_tilde)
+                    del W_tilde
 
     _write_trivial_group_targets(
-        nan_targets=plan["nan_targets"],
-        zero_targets=plan["zero_targets"],
-        Y=Y,
-        alpha=alpha,
-        Y_offset_cpu=Y_offset_cpu,
-        dual_weights=dual_weights,
-        intercept=intercept,
-        n_targets_batch=n_targets_batch,
-        device=device,
-    )
+        ctx, plan["nan_targets"], plan["zero_targets"])
     return True
 
 
-def _write_trivial_group_targets(
-        nan_targets, zero_targets, Y, alpha, Y_offset_cpu, dual_weights,
-        intercept, n_targets_batch, device):
+def _write_trivial_group_targets(ctx, nan_targets, zero_targets):
     """Write dual weights and intercepts for NaN and zero/asymptotic targets."""
-    backend = get_backend()
     if len(nan_targets) > 0:
-        nan_idx_cpu = backend.asarray(nan_targets, device="cpu")
-        dual_weights[:, nan_idx_cpu] = float("nan")
-        if intercept is not None:
-            intercept[nan_idx_cpu] = float("nan")
+        nan_idx_cpu = ctx.backend.asarray(nan_targets, device="cpu")
+        ctx.dual_weights[:, nan_idx_cpu] = float("nan")
+        if ctx.intercept is not None:
+            ctx.intercept[nan_idx_cpu] = float("nan")
 
     if len(zero_targets) > 0:
         step = (len(zero_targets)
-                if n_targets_batch is None else n_targets_batch)
+                if ctx.n_targets_batch is None else ctx.n_targets_batch)
         for start in range(0, len(zero_targets), step):
-            idx_cpu = zero_targets[start:start + step]
-            idx_dev = backend.to_gpu(backend.asarray(idx_cpu), device=device)
-            idx_cpu_arr = backend.to_cpu(idx_dev)
-            alpha_b = _batch_or_skip(alpha, idx_dev, 0)
-            dual_weights[:, idx_cpu_arr] = backend.to_cpu(
-                Y[:, idx_dev] / alpha_b[None, :])
-            if intercept is not None:
-                intercept[idx_cpu_arr] = Y_offset_cpu[idx_cpu_arr]
+            idx_np = zero_targets[start:start + step]
+            idx_dev, idx_cpu_arr = _to_index_pair(idx_np, ctx.device)
+            alpha_b = _batch_or_skip(ctx.alpha, idx_dev, 0)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                w_zero = ctx.Y[:, idx_dev] / alpha_b[None, :]
+            ctx.dual_weights[:, idx_cpu_arr] = ctx.backend.to_cpu(w_zero)
+            if ctx.intercept is not None:
+                ctx.intercept[idx_cpu_arr] = ctx.Y_offset_cpu[idx_cpu_arr]
 
 
 class _CholeskyWorkspace:
@@ -1599,11 +1625,8 @@ class _CholeskyWorkspace:
         if self._backend_name in ("torch", "torch_cuda", "torch_mps"):
             self._bad_info.zero_()
 
-    def factor(self, K_mat, shift):
-        """Factorize K_mat + shift * I in-place into the reusable buffer."""
-        if self._failed:
-            return
-
+    def _run_cholesky(self, K_mat, shift, store_factor):
+        """Copy K_mat + shift * I into the buffer and run Cholesky."""
         if self._backend_name in ("torch", "torch_cuda", "torch_mps"):
             self._L_buf.copy_(K_mat)
             if shift != 0.0:
@@ -1613,31 +1636,54 @@ class _CholeskyWorkspace:
                 check_errors=False,
                 out=(self._L_buf, self._info_buf),
             )
-            self._bad_info.bitwise_or_(self._info_buf)
-        elif self._backend_name == "numpy":
+            if store_factor:
+                self._bad_info.bitwise_or_(self._info_buf)
+                return True
+            return int(self._info_buf.item()) == 0
+
+        if self._backend_name == "numpy":
             np.copyto(self._L_buf, K_mat)
             if shift != 0.0:
                 diag = np.einsum("ii->i", self._L_buf)
                 diag += self._dtype.type(shift)
             try:
-                self._c_and_lower = self._scipy_linalg.cho_factor(
+                c_and_lower = self._scipy_linalg.cho_factor(
                     self._L_buf,
                     lower=True,
                     overwrite_a=True,
                     check_finite=False,
                 )
             except self._scipy_linalg.LinAlgError:
-                self._failed = True
                 self._c_and_lower = None
+                return False
+            if store_factor:
+                self._c_and_lower = c_and_lower
+            return True
+
+        self._L = None
+        self._cupy.copyto(self._K_work, K_mat)
+        if shift != 0.0:
+            self._K_work.ravel()[::self._n + 1] += self._dtype.type(shift)
+        try:
+            L = self._cupy.linalg.cholesky(self._K_work)
+        except self._cupy.linalg.LinAlgError:
+            return False
+        if store_factor:
+            self._L = self._cupy.asfortranarray(L)
         else:
-            self._cupy.copyto(self._K_work, K_mat)
-            if shift != 0.0:
-                self._K_work.ravel()[::self._n + 1] += self._dtype.type(shift)
-            try:
-                self._L = self._cupy.linalg.cholesky(self._K_work)
-            except self._cupy.linalg.LinAlgError:
-                self._failed = True
-                self._L = None
+            del L
+        return True
+
+    def factor(self, K_mat, shift):
+        """Factorize K_mat + shift * I into the reusable workspace buffer."""
+        if self._failed:
+            return
+        if not self._run_cholesky(K_mat, shift, store_factor=True):
+            self._failed = True
+
+    def check_psd(self, K_mat, shift):
+        """Return True iff Cholesky succeeds on K_mat + shift * I."""
+        return self._run_cholesky(K_mat, shift, store_factor=False)
 
     def solve(self, Y_rhs):
         """Solve (K_mat + shift * I) @ X = Y_rhs using the current factor."""
@@ -1645,19 +1691,26 @@ class _CholeskyWorkspace:
             return Y_rhs
 
         if self._backend_name in ("torch", "torch_cuda", "torch_mps"):
+            rhs = (
+                Y_rhs.to(self._work_device)
+                if self._work_device != self._orig_device else Y_rhs)
+            # Two triangular solves avoid torch.cholesky_solve's (n, n) L clone
+            # and per-call GPU->CPU _linalg_check_errors stream synchronization.
+            tmp = self._torch.linalg.solve_triangular(
+                self._L_buf, rhs, upper=False)
+            sol = self._torch.linalg.solve_triangular(
+                self._L_buf.t(), tmp, upper=True, out=tmp)
             if self._work_device != self._orig_device:
-                sol = self._torch.cholesky_solve(
-                    Y_rhs.to(self._work_device), self._L_buf, upper=False)
                 return sol.to(self._orig_device)
-            return self._torch.cholesky_solve(Y_rhs, self._L_buf, upper=False)
-        elif self._backend_name == "numpy":
+            return sol
+        if self._backend_name == "numpy":
             return self._scipy_linalg.cho_solve(
                 self._c_and_lower, Y_rhs, check_finite=False)
-        else:
-            tmp = self._cupy_scipy_linalg.solve_triangular(
-                self._L, Y_rhs, lower=True, check_finite=False)
-            return self._cupy_scipy_linalg.solve_triangular(
-                self._L, tmp, lower=True, trans="T", check_finite=False)
+
+        tmp = self._cupy_scipy_linalg.solve_triangular(
+            self._L, Y_rhs, lower=True, check_finite=False)
+        return self._cupy_scipy_linalg.solve_triangular(
+            self._L, tmp, lower=True, trans="T", check_finite=False)
 
     def succeeded(self):
         """Check whether all queued factorizations since reset() succeeded."""
@@ -1669,45 +1722,8 @@ class _CholeskyWorkspace:
                 return False
         return True
 
-    def check_psd(self, K_mat, shift):
-        """Return True iff Cholesky succeeds on K_mat + shift * I."""
-        if self._backend_name in ("torch", "torch_cuda", "torch_mps"):
-            self._L_buf.copy_(K_mat)
-            if shift != 0.0:
-                self._L_buf.diagonal().add_(float(shift))
-            self._torch.linalg.cholesky_ex(
-                self._L_buf,
-                check_errors=False,
-                out=(self._L_buf, self._info_buf),
-            )
-            return int(self._info_buf.item()) == 0
-        elif self._backend_name == "numpy":
-            np.copyto(self._L_buf, K_mat)
-            if shift != 0.0:
-                diag = np.einsum("ii->i", self._L_buf)
-                diag += self._dtype.type(shift)
-            try:
-                self._scipy_linalg.cho_factor(
-                    self._L_buf,
-                    lower=True,
-                    overwrite_a=True,
-                    check_finite=False,
-                )
-                return True
-            except self._scipy_linalg.LinAlgError:
-                return False
-        else:
-            self._cupy.copyto(self._K_work, K_mat)
-            if shift != 0.0:
-                self._K_work.ravel()[::self._n + 1] += self._dtype.type(shift)
-            try:
-                self._cupy.linalg.cholesky(self._K_work)
-                return True
-            except self._cupy.linalg.LinAlgError:
-                return False
-
     def sync(self):
-        """Synchronize GPU device stream for accurate calibration timing."""
+        """Synchronize active GPU stream for accurate calibration timing."""
         if self._backend_name in ("torch_cuda", "torch_mps"):
             if self._orig_device.type == "cuda":
                 self._torch.cuda.synchronize(self._orig_device)
@@ -1716,11 +1732,11 @@ class _CholeskyWorkspace:
                   and hasattr(self._torch.mps, "synchronize")):
                 self._torch.mps.synchronize()
         elif self._backend_name == "cupy":
-            self._cupy.cuda.Stream.null.synchronize()
+            self._cupy.cuda.get_current_stream().synchronize()
 
 
 def _mps_supports_cholesky(K_ref):
-    """Probe whether PyTorch MPS supports cholesky_ex and cholesky_solve."""
+    """Probe whether PyTorch MPS supports strided cholesky_ex & triangular solves."""
     import torch
 
     dtype_key = str(K_ref.dtype)
@@ -1728,13 +1744,20 @@ def _mps_supports_cholesky(K_ref):
         return _MPS_CHOLESKY_CACHE[dtype_key]
 
     try:
-        probe_A = torch.ones((1, 1), dtype=K_ref.dtype, device=K_ref.device)
-        probe_b = torch.ones((1, 1), dtype=K_ref.dtype, device=K_ref.device)
+        probe_A = torch.full(
+            (2, 2), 0.5, dtype=K_ref.dtype, device=K_ref.device)
+        probe_A.diagonal().add_(2.0)
+        probe_b = torch.ones((2, 3), dtype=K_ref.dtype, device=K_ref.device)
         info = torch.zeros((), dtype=torch.int32, device=K_ref.device)
+        bad = torch.zeros((), dtype=torch.int32, device=K_ref.device)
         torch.linalg.cholesky_ex(probe_A, check_errors=False,
                                  out=(probe_A, info))
-        torch.cholesky_solve(probe_b, probe_A, upper=False)
-        supported = int(info.item()) == 0
+        bad.bitwise_or_(info)
+        tmp = torch.linalg.solve_triangular(
+            probe_A, probe_b[:, 1:], upper=False)
+        torch.linalg.solve_triangular(
+            probe_A.t(), tmp, upper=True, out=tmp)
+        supported = int(bad.item()) == 0
     except (NotImplementedError, RuntimeError):
         supported = False
 
@@ -1831,34 +1854,85 @@ def _resolve_tied_svd_subspaces(K_group, U, eigenvalues, S_np, mixed,
     return U, eigenvalues
 
 
-def _solve_eigen_ridge_batch(eigenvalues, V, Y_batch, scale_batch, alpha_batch,
-                             min_ev, check_nan_targets, row_mean_proj=None):
+def _solve_group_with_eigendecomp(ctx, eig_decomp, K_group_rows, group_targets,
+                                  scales_g, alphas_g):
+    """Solve one group's target batches using a precomputed eigendecomposition."""
+    eigenvalues, V, min_ev, check_nan = eig_decomp
+    min_ev_f = float(ctx.backend.to_numpy(min_ev))
+    row_mean_proj = (
+        ctx.backend.matmul(K_group_rows, V)
+        if K_group_rows is not None else None)
+
+    n_group = ctx.n_targets if group_targets is None else len(group_targets)
+    step = n_group if ctx.n_targets_batch is None else ctx.n_targets_batch
+
+    for start in range(0, n_group, step):
+        end = min(start + step, n_group)
+        if group_targets is None:
+            batch_dev = batch_cpu = slice(start, end)
+        else:
+            batch_dev, batch_cpu = _to_index_pair(
+                group_targets[start:end], ctx.device)
+
+        weights_b, intercept_shift_b = _solve_eigen_ridge_batch(
+            ctx=ctx,
+            eigenvalues=eigenvalues,
+            V=V,
+            Y_batch=ctx.Y[:, batch_dev],
+            scale_b_64=scales_g[start:end],
+            alpha_b_64=alphas_g[start:end],
+            min_ev_f=min_ev_f,
+            check_nan_targets=check_nan,
+            row_mean_proj=row_mean_proj,
+        )
+        ctx.dual_weights[:, batch_cpu] = ctx.backend.to_cpu(weights_b)
+        if ctx.intercept is not None:
+            ctx.intercept[batch_cpu] = (
+                ctx.Y_offset_cpu[batch_cpu]
+                - ctx.backend.to_cpu(intercept_shift_b))
+        del weights_b, intercept_shift_b
+
+
+def _solve_eigen_ridge_batch(ctx, eigenvalues, V, Y_batch, scale_b_64,
+                             alpha_b_64, min_ev_f, check_nan_targets,
+                             row_mean_proj=None):
     """Solve (scale * V diag(eigenvalues) V^T + alpha I) W = Y for a batch."""
-    backend = get_backend()
-    n_batch = Y_batch.shape[1]
-    if n_batch > 1:
-        if scale_batch.shape[0] == 1:
-            scale_batch = backend.ones_like(
-                scale_batch, shape=(n_batch, )) * scale_batch
-        if alpha_batch.shape[0] == 1:
-            alpha_batch = backend.ones_like(
-                alpha_batch, shape=(n_batch, )) * alpha_batch
+    backend = ctx.backend
+    nan_cols = (
+        np.isnan(scale_b_64)
+        | np.isnan(alpha_b_64)
+        | (np.isinf(scale_b_64) & np.isinf(alpha_b_64))
+    )
+    if check_nan_targets:
+        with np.errstate(invalid="ignore", over="ignore"):
+            under_reg = (alpha_b_64 + scale_b_64 * (2.0 * min_ev_f)) < 0.0
+        nan_cols = nan_cols | (~nan_cols & under_reg)
 
-    nan_scale = backend.isnan(scale_batch)
-    inf_scale = backend.isinf(scale_batch)
-    safe_scale = scale_batch
-    if backend.any(nan_scale) or backend.any(inf_scale):
-        safe_scale = backend.copy(scale_batch)
-        safe_scale[nan_scale | inf_scale] = 0
+    std_ok = (
+        ~nan_cols
+        & np.isfinite(scale_b_64)
+        & np.isfinite(alpha_b_64)
+        & (scale_b_64 >= ctx.tiny)
+        & (scale_b_64 <= 0.1 * ctx.max_float)
+        & (alpha_b_64 > 0.0)
+    )
+    if np.all(std_ok):
+        shifts_64 = alpha_b_64 / scale_b_64
+        if np.all(shifts_64 <= 0.1 * ctx.max_float):
+            shifts_dev = backend.asarray_like(shifts_64, eigenvalues)
+            scales_dev = backend.asarray_like(scale_b_64, eigenvalues)
+            VT_Y = backend.matmul(backend.transpose(V), Y_batch)
+            VT_Y = VT_Y / (eigenvalues[:, None] + shifts_dev[None, :])
+            intercept_shift = (
+                backend.matmul(row_mean_proj[None, :], VT_Y)[0]
+                if row_mean_proj is not None else None)
+            VT_Y = VT_Y / scales_dev[None, :]
+            weights_batch = backend.matmul(V, VT_Y)
+            return weights_batch, intercept_shift
 
-    denom = safe_scale[None, :] * eigenvalues[:, None] + alpha_batch[None, :]
-    inv_denom = 1.0 / denom
-    scaled_inv_denom = (
-        safe_scale[None, :] * inv_denom if row_mean_proj is not None else None)
-
-    if backend.any(inf_scale):
-        _apply_infinite_scale_limit(
-            inv_denom, scaled_inv_denom, eigenvalues, alpha_batch, inf_scale)
+    inv_denom, scaled_inv_denom = _build_extreme_spectral_filters(
+        backend, eigenvalues, scale_b_64, alpha_b_64, nan_cols,
+        need_scaled=(row_mean_proj is not None))
 
     VT_Y = backend.matmul(backend.transpose(V), Y_batch)
     weights_batch = backend.matmul(V, inv_denom * VT_Y)
@@ -1866,42 +1940,89 @@ def _solve_eigen_ridge_batch(eigenvalues, V, Y_batch, scale_batch, alpha_batch,
         backend.matmul(row_mean_proj[None, :], scaled_inv_denom * VT_Y)[0]
         if row_mean_proj is not None else None)
 
-    nan_targets = nan_scale
-    if check_nan_targets:
-        nan_targets = nan_targets | (
-            (alpha_batch + scale_batch * (min_ev * 2)) < 0)
-    if backend.any(nan_targets):
-        weights_batch[:, nan_targets] = float("nan")
+    if np.any(nan_cols):
+        nan_mask_dev = backend.asarray(nan_cols, device=ctx.device)
+        weights_batch[:, nan_mask_dev] = float("nan")
         if intercept_shift is not None:
-            intercept_shift[nan_targets] = float("nan")
+            intercept_shift[nan_mask_dev] = float("nan")
 
     return weights_batch, intercept_shift
 
 
-def _apply_infinite_scale_limit(inv_denom, scaled_inv_denom, eigenvalues,
-                                alpha_batch, inf_scale):
-    """Apply exact s -> +inf ridgeless limits to spectral filters in place."""
-    backend = get_backend()
+def _build_extreme_spectral_filters(backend, eigenvalues, scale_b_64,
+                                    alpha_b_64, nan_cols, need_scaled):
+    """Compute float64 spectral filters for extreme, zero, or infinite scales."""
     ev_np = backend.to_numpy(eigenvalues)
-    eps = np.finfo(ev_np.dtype).eps
-    max_abs_ev = float(np.max(np.abs(ev_np))) if ev_np.size else 0.0
-    tol_ev = eigenvalues.shape[0] * eps * max_abs_ev
-    zero_ev = backend.abs(eigenvalues) <= tol_ev
+    ev_64 = ev_np.astype(np.float64, copy=False)
+    n_samples = len(ev_64)
+    n_batch = len(scale_b_64)
 
-    inf_inv = backend.zeros_like(inv_denom[:, inf_scale])
-    if backend.any(zero_ev):
-        inf_inv[zero_ev, :] = 1.0 / alpha_batch[inf_scale][None, :]
-    inv_denom[:, inf_scale] = inf_inv
+    inv_64 = np.zeros((n_samples, n_batch), dtype=np.float64)
+    scaled_64 = (
+        np.zeros((n_samples, n_batch), dtype=np.float64)
+        if need_scaled else None)
 
-    if scaled_inv_denom is not None:
-        zero_ev_np = np.abs(ev_np) <= tol_ev
-        pinv_np = np.where(
-            ~zero_ev_np,
-            1.0 / np.where(~zero_ev_np, ev_np, 1.0),
-            0.0,
-        ).astype(ev_np.dtype, copy=False)
-        pinv_ev = backend.asarray_like(pinv_np, eigenvalues)
-        scaled_inv_denom[:, inf_scale] = pinv_ev[:, None]
+    finfo_ev = np.finfo(ev_np.dtype)
+    eps = float(finfo_ev.eps)
+    max_ev_float = float(finfo_ev.max)
+    max_abs_ev = float(np.max(np.abs(ev_64))) if n_samples else 0.0
+    tol_ev = n_samples * eps * max_abs_ev
+
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        ovf_ridgeless = (
+            (scale_b_64 > max_ev_float)
+            & (alpha_b_64 > 0.0)
+            & ((alpha_b_64 / scale_b_64) <= tol_ev)
+        )
+    inf_cols = (~nan_cols) & ((scale_b_64 == np.inf) | ovf_ridgeless)
+    fin_cols = (~nan_cols) & (~inf_cols) & (~np.isinf(alpha_b_64))
+
+    if np.any(fin_cols):
+        s_f = scale_b_64[fin_cols]
+        a_f = alpha_b_64[fin_cols]
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            prod = ev_64[:, None] * s_f[None, :]
+            denom = prod + a_f[None, :]
+            ovf = np.isinf(prod) & (s_f[None, :] > 0.0)
+            if np.any(ovf):
+                shift_f = np.broadcast_to(
+                    a_f[None, :]
+                    / np.where(s_f[None, :] > 0.0, s_f[None, :], 1.0),
+                    denom.shape)
+                ev_b = np.broadcast_to(ev_64[:, None], denom.shape)
+                s_b = np.broadcast_to(s_f[None, :], denom.shape)
+                inv_f = np.where(
+                    ovf, (1.0 / (ev_b + shift_f)) / s_b, 1.0 / denom)
+            else:
+                inv_f = 1.0 / denom
+            inv_64[:, fin_cols] = inv_f
+            if need_scaled:
+                if np.any(ovf):
+                    scaled_f = np.where(
+                        ovf, 1.0 / (ev_b + shift_f),
+                        np.where(
+                            s_f[None, :] == 0.0, 0.0, s_f[None, :] / denom))
+                else:
+                    scaled_f = np.where(
+                        s_f[None, :] == 0.0, 0.0, s_f[None, :] / denom)
+                scaled_64[:, fin_cols] = scaled_f
+
+    if np.any(inf_cols):
+        zero_ev = np.abs(ev_64) <= tol_ev
+        if np.any(zero_ev):
+            with np.errstate(divide="ignore", invalid="ignore"):
+                inv_64[np.ix_(zero_ev, inf_cols)] = (
+                    1.0 / alpha_b_64[inf_cols][None, :])
+        if need_scaled and np.any(~zero_ev):
+            inv_ev = 1.0 / ev_64[~zero_ev]
+            scaled_64[np.ix_(~zero_ev, inf_cols)] = inv_ev[:, None]
+
+    with np.errstate(over="ignore"):
+        inv_dev = backend.asarray_like(inv_64, eigenvalues)
+        scaled_dev = (
+            backend.asarray_like(scaled_64, eigenvalues)
+            if need_scaled else None)
+    return inv_dev, scaled_dev
 
 
 def _helper_intercept(Ks, Y):

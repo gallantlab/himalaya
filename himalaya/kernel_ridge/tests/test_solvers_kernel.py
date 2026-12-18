@@ -1232,14 +1232,12 @@ def test_solve_weighted_kernel_ridge_eigenvalues_cost_model_dispatch(
         Ks_32, Y_calib, d_calib, alpha=1.0, method="eigh")
     assert len(_solvers._EIGH_CHOLESKY_RATIO_CACHE) == 1
     cache_key, ratio = next(iter(_solvers._EIGH_CHOLESKY_RATIO_CACHE.items()))
-    assert ratio >= 3.0
+    assert ratio >= 4.0
     assert_array_almost_equal(w_auto_cal, w_eigh_cal, decimal=dec3)
 
     # 2. Force cached ratio=4.0: verify k_g=2 -> Cholesky and k_g=6 -> eigh,
-    # and n_groups > n_kernels skips direct check_psd via Weyl precheck.
+    # and n_groups > n_kernels runs check_psd only on the 2 base kernels.
     _solvers._EIGH_CHOLESKY_RATIO_CACHE[cache_key] = 4.0
-    # 5 distinct groups across 2 kernels: group 0 (2 shifts), group 1 (6 shifts),
-    # groups 2..4 (1 shift each).
     g0 = np.array([[0.0, 0.0], [-1.0, -1.0]]) + np.array([[0.0, 0.5]])
     g1 = np.array([[-1.0] * 6, [0.0] * 6]) + np.linspace(-1.0, 1.0, 6)[None, :]
     g2 = np.array([[0.0], [0.0]])
@@ -1254,60 +1252,61 @@ def test_solve_weighted_kernel_ridge_eigenvalues_cost_model_dispatch(
 
     cholesky_ks = []
     eigh_calls = []
-    psd_direct_flags = []
+    check_psd_calls = []
     orig_chol = _solvers._try_solve_group_cholesky
     orig_diag = _solvers._diagonalize_group_kernel
-    orig_psd = _solvers._check_group_psd
+    orig_check_psd = _solvers._CholeskyWorkspace.check_psd
 
-    def wrapped_chol(*args, **kwargs):
-        plan = kwargs["plan"] if "plan" in kwargs else args[8]
+    def wrapped_chol(ctx, K_group, K_group_rows, plan):
         cholesky_ks.append(len(plan["unique_shifts"]))
-        return orig_chol(*args, **kwargs)
+        return orig_chol(ctx, K_group, K_group_rows, plan)
 
     def wrapped_diag(*args, **kwargs):
         eigh_calls.append(True)
         return orig_diag(*args, **kwargs)
 
-    def wrapped_psd(*args, **kwargs):
-        res = orig_psd(*args, **kwargs)
-        psd_direct_flags.append(res[3])
-        return res
+    def wrapped_check_psd(self, K_mat, shift):
+        check_psd_calls.append(shift)
+        return orig_check_psd(self, K_mat, shift)
 
     monkeypatch.setattr(_solvers, "_try_solve_group_cholesky", wrapped_chol)
     monkeypatch.setattr(_solvers, "_diagonalize_group_kernel", wrapped_diag)
-    monkeypatch.setattr(_solvers, "_check_group_psd", wrapped_psd)
+    monkeypatch.setattr(
+        _solvers._CholeskyWorkspace, "check_psd", wrapped_check_psd)
 
     w_disp = solve_weighted_kernel_ridge_eigenvalues(
         Ks_32, Y_disp, d_dispatch, alpha=1.0, method="auto")
     assert sorted(cholesky_ks) == [1, 1, 1, 2]
     assert len(eigh_calls) == 1
-    assert psd_direct_flags == [False] * 5
+    # Both base kernels are strictly SPD -> 2 base checks, 0 per-group checks!
+    assert len(check_psd_calls) == 2
 
     w_disp_eigh = solve_weighted_kernel_ridge_eigenvalues(
         Ks_32, Y_disp, d_dispatch, alpha=1.0, method="eigh")
     assert_array_almost_equal(w_disp, w_disp_eigh, decimal=dec3)
 
-    # 3. Mixed indefinite + PSD base kernels with n_groups > n_kernels:
-    # pure-PSD group skips direct check_psd, indefinite group falls back.
+    # 3. Mixed indefinite + PSD base kernels with n_groups > n_kernels, plus
+    # an unused 3rd kernel: pure-PSD group uses Weyl certification, indefinite
+    # groups fall back cleanly.
     K_indef_np = (
         Ks_np[0] - 5.0 * np.trace(Ks_np[0]) / n_samples * np.eye(n_samples)
     ).astype(np.float32)
     Ks_mixed = backend.asarray(
-        np.stack([K_indef_np, Ks_np[1]]), dtype=backend.float32)
+        np.stack([K_indef_np, Ks_np[1], Ks_np[1]]), dtype=backend.float32)
     d_mix_np = np.array([
-        [0.0, 0.0, 0.0, -200.0],
-        [-200.0, -1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, -np.inf],
+        [-np.inf, -1.0, 0.0, 0.0],
+        [-np.inf, -np.inf, -np.inf, -np.inf],
     ], dtype=np.float32)
     d_mix = backend.asarray(d_mix_np, dtype=backend.float32)
     Y_mix = backend.asarray(
         rng.randn(n_samples, 4).astype(np.float32), dtype=backend.float32)
 
-    psd_direct_flags.clear()
+    cholesky_ks.clear()
     w_mix = solve_weighted_kernel_ridge_eigenvalues(
         Ks_mixed, Y_mix, d_mix, alpha=1.0, method="auto",
         negative_eigenvalues="zeros")
-    assert psd_direct_flags.count(False) == 1
-    assert psd_direct_flags.count(True) == 3
+    assert cholesky_ks == [1]
 
     w_mix_eigh = solve_weighted_kernel_ridge_eigenvalues(
         Ks_mixed, Y_mix, d_mix, alpha=1.0, method="eigh",
@@ -1318,3 +1317,169 @@ def test_solve_weighted_kernel_ridge_eigenvalues_cost_model_dispatch(
         solve_weighted_kernel_ridge_eigenvalues(
             Ks_mixed, Y_mix, d_mix, alpha=1.0, method="auto",
             negative_eigenvalues="error")
+
+    # 4. Strictly SPD kernel with negative_eigenvalues="error" uses Cholesky,
+    # and a 50-target k_g=1 group does not trigger eigh calibration for one
+    # k_g=5 group (remaining_multi_shifts <= 2 * min_chol_shifts).
+    monkeypatch.setattr(_solvers, "_EIGH_CHOLESKY_RATIO_CACHE", {})
+    eigh_calls.clear()
+    cholesky_ks.clear()
+    d_k1 = np.tile(np.array([[0.0], [-1.0]], dtype=np.float32), (1, 50))
+    d_k5 = (
+        np.array([[-1.0] * 5, [0.0] * 5], dtype=np.float32)
+        + np.linspace(-0.5, 0.5, 5, dtype=np.float32)[None, :]
+    )
+    d_no_cal = backend.asarray(
+        np.concatenate([d_k5, d_k1], axis=1), dtype=backend.float32)
+    Y_no_cal = backend.asarray(
+        rng.randn(n_samples, 55).astype(np.float32), dtype=backend.float32)
+    w_nc = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_32, Y_no_cal, d_no_cal, alpha=1.0, method="auto",
+        negative_eigenvalues="error")
+    assert len(eigh_calls) == 0
+    assert sorted(cholesky_ks) == [1, 5]
+    assert len(_solvers._EIGH_CHOLESKY_RATIO_CACHE) == 0
+    w_nc_ref = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_32, Y_no_cal, d_no_cal, alpha=1.0, method="svd",
+        negative_eigenvalues="error")
+    assert_array_almost_equal(w_nc, w_nc_ref, decimal=dec3)
+
+    # 5. Diagonal kernel does not pollute _EIGH_CHOLESKY_RATIO_CACHE
+    K_diag = backend.asarray(
+        (5.0 * np.eye(n_samples, dtype=np.float32))[None],
+        dtype=backend.float32)
+    d_diag = backend.asarray(
+        np.linspace(-1.0, 1.0, 20, dtype=np.float32)[None, :],
+        dtype=backend.float32)
+    Y_diag = backend.asarray(
+        rng.randn(n_samples, 20).astype(np.float32), dtype=backend.float32)
+    solve_weighted_kernel_ridge_eigenvalues(
+        K_diag, Y_diag, d_diag, alpha=1.0, method="auto")
+    assert len(_solvers._EIGH_CHOLESKY_RATIO_CACHE) == 0
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_weighted_kernel_ridge_eigenvalues_adversarial_numerics(
+        backend, monkeypatch):
+    from himalaya.kernel_ridge import _solvers
+    from himalaya.kernel_ridge import solve_weighted_kernel_ridge_eigenvalues
+
+    backend = set_backend(backend)
+    dec3 = 2 if backend.name in ["torch_cuda", "torch_mps"] else 3
+    rng = np.random.RandomState(42)
+
+    # 1. Unequal base-kernel norms (~1e8x) + zero kernel: default deltas_tol
+    # must NOT merge [-inf, 0, 0] with [-13.5, 0, 0].
+    X_u = (rng.randn(24, 36) * 15.0).astype(np.float32)
+    Y_u = backend.asarray(
+        (rng.randn(24, 3) + 1.5).astype(np.float32), dtype=backend.float32)
+    Ks_u_np = np.stack([
+        (X_u @ X_u.T + 1.0) ** 3,
+        X_u @ X_u.T,
+        np.zeros((24, 24), dtype=np.float32),
+    ])
+    Ks_u = backend.asarray(Ks_u_np, dtype=backend.float32)
+    d_u = backend.asarray(
+        np.array([
+            [-np.inf, -13.5, -np.inf],
+            [0.0, 0.0, -np.inf],
+            [0.0, 0.0, 2.0],
+        ], dtype=np.float32),
+        dtype=backend.float32,
+    )
+    w_u_def, i_u_def = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_u, Y_u, d_u, alpha=100.0, fit_intercept=True)
+    w_u_ex, i_u_ex = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_u, Y_u, d_u, alpha=100.0, fit_intercept=True, deltas_tol=0)
+    assert not backend.is_in_gpu(w_u_def)
+    assert not backend.is_in_gpu(i_u_def)
+    assert_array_almost_equal(w_u_def, w_u_ex, decimal=dec3)
+    assert_array_almost_equal(i_u_def, i_u_ex, decimal=dec3)
+
+    # 2. Extreme float32 scale * eigenvalues (> 3.4e38) parity across Cholesky
+    # (k_g=1) and eigh (k_g=10), plus huge kernel ||K|| > 1e20 with tiny scale.
+    X_ov = (rng.randn(20, 12) + 1.5) * 1e6
+    Ks_ov = backend.asarray(
+        (X_ov @ X_ov.T + 1e12 * np.eye(20))[None].astype(np.float32),
+        dtype=backend.float32)
+    Y_ov = backend.asarray(
+        (rng.randn(20, 10) + 5.0).astype(np.float32), dtype=backend.float32)
+    d_ov = backend.asarray(
+        np.array([62.0], dtype=np.float32), dtype=backend.float32)
+    a_k1 = np.full(10, 1e38, dtype=np.float32)
+    a_k10 = np.linspace(1e38, 2e38, 10, dtype=np.float32)
+    _, i_ov_1 = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_ov, Y_ov, d_ov, alpha=a_k1, method="auto", fit_intercept=True)
+    _, i_ov_10 = solve_weighted_kernel_ridge_eigenvalues(
+        Ks_ov, Y_ov, d_ov, alpha=a_k10, method="eigh", fit_intercept=True)
+    assert_array_almost_equal(
+        backend.to_numpy(i_ov_1)[:1], backend.to_numpy(i_ov_10)[:1], decimal=1)
+
+    K_huge = backend.asarray(
+        (np.eye(8, dtype=np.float32) * np.float32(1e38))[None],
+        dtype=backend.float32)
+    Y_huge = backend.asarray(np.ones((8, 1), dtype=np.float32))
+    d_tiny = backend.asarray(np.array([[-87.49823]], dtype=np.float32))
+    w_ha = solve_weighted_kernel_ridge_eigenvalues(
+        K_huge, Y_huge, d_tiny, alpha=1.0, method="auto")
+    w_he = solve_weighted_kernel_ridge_eigenvalues(
+        K_huge, Y_huge, d_tiny, alpha=1.0, method="eigh")
+    assert_array_almost_equal(w_ha, w_he, decimal=dec3)
+
+    # 3. Non-finite / non-positive alpha corners (+inf, NaN, negative alpha)
+    Ks_eye = backend.asarray(
+        (np.eye(8, dtype=np.float32) * 4.0)[None], dtype=backend.float32)
+    Y_eye_np = (rng.randn(8, 5) + 2.0).astype(np.float32)
+    Y_eye = backend.asarray(Y_eye_np, dtype=backend.float32)
+    d_eye = backend.asarray(
+        np.array([[0.0, np.inf, np.inf, 0.0, 0.0]], dtype=np.float32))
+    a_eye = backend.asarray(
+        np.array([np.inf, np.nan, np.inf, np.nan, -1.0], dtype=np.float32))
+
+    ref_outs = []
+    for m in ("auto", "cholesky", "eigh", "svd"):
+        w_m, i_m = solve_weighted_kernel_ridge_eigenvalues(
+            Ks_eye, Y_eye, d_eye, alpha=a_eye, method=m, fit_intercept=True)
+        w_m_np, i_m_np = backend.to_numpy(w_m), backend.to_numpy(i_m)
+        assert_array_almost_equal(w_m_np[:, 0], np.zeros(8), decimal=dec3)
+        assert_array_almost_equal(
+            i_m_np[0], Y_eye_np[:, 0].mean(), decimal=dec3)
+        assert np.isnan(w_m_np[:, 1:4]).all()
+        assert np.isnan(i_m_np[1:4]).all()
+        assert np.isfinite(w_m_np[:, 4]).all()
+        ref_outs.append((w_m_np[:, 4], i_m_np[4]))
+    for w_col, i_col in ref_outs[1:]:
+        assert_array_almost_equal(w_col, ref_outs[0][0], decimal=dec3)
+        assert_array_almost_equal(i_col, ref_outs[0][1], decimal=dec3)
+
+    # 4. Relative-tolerance shift cluster merging (0 < diff <= 16 * eps)
+    eps32 = float(np.finfo(np.float32).eps)
+    shifts_close = np.array(
+        [1.0, 1.0 + 4.0 * eps32, 1.0 + 8.0 * eps32, 2.0], dtype=np.float64)
+    merged_s, merged_b = _solvers._merge_shift_clusters(
+        shifts_close, 16.0 * eps32)
+    assert len(merged_s) == 2
+    assert list(merged_b) == [0, 3, 4]
+
+    # 5. Mid-group Cholesky failure fallback to eigh across all 3 batch paths
+    # (contiguous 1D deltas, n_pos <= step, and n_pos > step) with intercept.
+    orig_succeeded = _solvers._CholeskyWorkspace.succeeded
+    monkeypatch.setattr(
+        _solvers._CholeskyWorkspace, "succeeded", lambda self: False)
+    for d_fb, b_sz in [
+        (backend.asarray(np.array([0.2], dtype=np.float32)), 2),
+        (backend.asarray(np.linspace(-0.5, 0.5, 5, dtype=np.float32)[None]),
+         None),
+        (backend.asarray(np.linspace(-0.5, 0.5, 5, dtype=np.float32)[None]),
+         2),
+    ]:
+        w_fb, i_fb = solve_weighted_kernel_ridge_eigenvalues(
+            Ks_eye, Y_eye, d_fb, alpha=1.5, method="cholesky",
+            fit_intercept=True, n_targets_batch=b_sz)
+        w_re, i_re = solve_weighted_kernel_ridge_eigenvalues(
+            Ks_eye, Y_eye, d_fb, alpha=1.5, method="eigh",
+            fit_intercept=True, n_targets_batch=b_sz)
+        assert_array_almost_equal(w_fb, w_re, decimal=dec3)
+        assert_array_almost_equal(i_fb, i_re, decimal=dec3)
+    monkeypatch.setattr(
+        _solvers._CholeskyWorkspace, "succeeded", orig_succeeded)
