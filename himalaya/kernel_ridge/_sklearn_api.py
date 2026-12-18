@@ -25,6 +25,22 @@ from ..scoring import r2_score
 from ..scoring import r2_score_split
 
 
+def _default_eigenvalues_solver_params(kernels, solver, solver_params):
+    """Return default eigenvalues solver kwargs for indefinite sigmoid kernels."""
+    # The sigmoid kernel is not positive semi-definite, so its negative
+    # eigenvalues are real and not float32 errors. Keep them to match the
+    # direct solution (K + alpha * I)^-1 @ Y unless overridden by the caller.
+    if solver != "eigenvalues":
+        return {}
+    if solver_params is not None and "negative_eigenvalues" in solver_params:
+        return {}
+    has_sigmoid = (
+        kernels == "sigmoid"
+        or (isinstance(kernels, (list, tuple)) and "sigmoid" in kernels)
+    )
+    return {"negative_eigenvalues": "ignore"} if has_sigmoid else {}
+
+
 class _BaseKernelRidge(ABC, MultiOutputMixin, RegressorMixin, BaseEstimator):
     """Base class for kernel ridge estimators"""
 
@@ -234,14 +250,8 @@ class KernelRidge(_BaseKernelRidge):
             self.solver_ = self.solver
 
         # ------------------ call the solver
-        extra_params = {}
-        # The sigmoid kernel is not positive semi-definite, so its negative
-        # eigenvalues are real and not float32 errors. Keep them, to match
-        # the direct solution (K + alpha * I)^-1 @ Y used by scikit-learn.
-        if (self.kernel == "sigmoid" and self.solver_ == "eigenvalues"
-                and (self.solver_params is None
-                     or "negative_eigenvalues" not in self.solver_params)):
-            extra_params["negative_eigenvalues"] = "ignore"
+        extra_params = _default_eigenvalues_solver_params(
+            self.kernel, self.solver_, self.solver_params)
         tmp = self._call_solver(K=K, Y=y, alpha=self.alpha,
                                 fit_intercept=self.fit_intercept,
                                 **extra_params)
@@ -1186,9 +1196,12 @@ class WeightedKernelRidge(_BaseWeightedKernelRidge):
                 self.deltas_ = self.deltas_[:, None]
 
         # ------------------ call the solver
+        extra_params = _default_eigenvalues_solver_params(
+            self.kernels, self.solver, self.solver_params)
         self.dual_coef_ = self._call_solver(Ks=Ks, Y=y, alpha=self.alpha,
                                             deltas=self.deltas_,
-                                            random_state=self.random_state)
+                                            random_state=self.random_state,
+                                            **extra_params)
 
         # Apply sample weight scaling to dual coefficients (sklearn compatibility)
         if sample_weight is not None:

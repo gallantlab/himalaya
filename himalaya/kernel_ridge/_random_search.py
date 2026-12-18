@@ -11,19 +11,18 @@ from ..progress_bar import bar
 from ..scoring import l2_neg_loss, r2_score
 from ..validation import check_random_state
 from ..validation import check_cv
-from ._solvers import _helper_intercept
+from ._solvers import (
+    _default_gpu_refit_batch, _helper_intercept, _make_cholesky_workspace)
 from ._kernels import KernelCenterer
 
-# Working-memory budgets (in bytes) for tiled CV scoring, Order-2 operators,
-# and default GPU refit batches. Sizing in bytes keeps cache/VRAM footprints
-# consistent across float32 and float64.
+# Working-memory budgets (in bytes) for tiled CV scoring and Order-2 operators.
+# Sizing in bytes keeps cache/VRAM footprints consistent across float32 and
+# float64.
 _GPU_TILE_WORK_BYTES = 128 * 1024 ** 2      # 128 MiB scratch tile buffer
 _CPU_TILE_WORK_BYTES = 32 * 1024 ** 2       # 32 MiB (~L3 cache) tile buffer
 _MIN_TARGET_TILE_WIDTH = 256                # keep tile GEMMs in BLAS-3 regime
 _GPU_MAX_OPERATOR_BYTES = 512 * 1024 ** 2   # 512 MiB cap for Order-2 H_mat
 _CPU_MAX_OPERATOR_BYTES = 256 * 1024 ** 2   # 256 MiB cap for Order-2 H_mat
-_GPU_REFIT_WORK_BYTES = 256 * 1024 ** 2     # 256 MiB default GPU refit budget
-_GPU_REFIT_MAX_TARGETS = 8192               # upper cap on default GPU refit
 
 # Contraction & Cauchy-SVD operator compression cost-model parameters.
 _CAUCHY_SVD_MIN_ALPHAS = 8
@@ -61,15 +60,6 @@ def _compute_target_tile_size(
     min_width = min(_MIN_TARGET_TILE_WIDTH, hard_max_width)
     max_batch_targets = min(n_targets, n_targets_batch)
     return min(max_batch_targets, max(min_width, target_elems // rows))
-
-
-def _default_gpu_refit_batch(n_targets_batch, max_dim, itemsize):
-    """Bound default GPU refit batch width by both bytes and column cap."""
-    by_bytes = max(
-        1,
-        _GPU_REFIT_WORK_BYTES // max(1, int(max_dim) * max(1, int(itemsize))),
-    )
-    return min(n_targets_batch, _GPU_REFIT_MAX_TARGETS, by_bytes)
 
 
 def _index_to_slices(indices):
@@ -381,148 +371,6 @@ def _score_tiles_from_direct_operators(
         del Ytrain, Ytest
 
 
-def _make_cholesky_workspace(K_mat, backend):
-    """Allocate reusable workspace for shifted Cholesky factorizations."""
-    n = K_mat.shape[0]
-    if backend.name.startswith("torch"):
-        import torch
-        on_mps = K_mat.device.type == "mps"
-        K_src = K_mat.cpu() if on_mps else K_mat
-        K_work = torch.empty_like(K_src)
-        L_buf = torch.empty_like(K_src)
-        info_buf = torch.empty((), dtype=torch.int32, device=K_src.device)
-
-        def check_psd(shift):
-            K_work.copy_(K_src)
-            K_work.diagonal().add_(float(shift))
-            torch.linalg.cholesky_ex(
-                K_work, check_errors=False, out=(L_buf, info_buf))
-            return int(info_buf.item()) == 0
-
-        def solve_right_batch(Ktest, shifts_np, H_out_3d):
-            if len(shifts_np) == 0:
-                return True
-            Kte_src = Ktest.cpu() if on_mps else Ktest
-            Tmp_buf = torch.empty_like(Kte_src)
-            H_dst = (torch.empty(
-                (len(shifts_np), Kte_src.shape[0], n),
-                dtype=Kte_src.dtype, device=Kte_src.device)
-                if on_mps else H_out_3d)
-            bad_info = torch.zeros((), dtype=torch.int32, device=K_src.device)
-            for j, shift in enumerate(shifts_np):
-                K_work.copy_(K_src)
-                K_work.diagonal().add_(float(shift))
-                torch.linalg.cholesky_ex(
-                    K_work, check_errors=False, out=(L_buf, info_buf))
-                bad_info |= info_buf
-                torch.linalg.solve_triangular(
-                    L_buf.T, Kte_src, upper=True, left=False, out=Tmp_buf)
-                torch.linalg.solve_triangular(
-                    L_buf, Tmp_buf, upper=False, left=False, out=H_dst[j])
-            if int(bad_info.item()) != 0:
-                return False
-            if on_mps:
-                H_out_3d[:len(shifts_np)].copy_(H_dst.to(K_mat.device))
-            return True
-
-        def solve_factored_left(Y_rhs):
-            Y_s = Y_rhs.cpu() if on_mps else Y_rhs
-            Z = torch.linalg.solve_triangular(
-                L_buf, Y_s, upper=False, left=True)
-            W = torch.linalg.solve_triangular(
-                L_buf.T, Z, upper=True, left=True)
-            return W.to(Y_rhs.device) if on_mps else W
-
-        return {
-            "check_psd": check_psd,
-            "solve_right_batch": solve_right_batch,
-            "factor_shift": check_psd,
-            "solve_factored_left": solve_factored_left,
-        }
-
-    if backend.name == "numpy":
-        import scipy.linalg
-        K_work = np.empty_like(K_mat)
-        L_holder = [None]
-
-        def factor_shift(shift):
-            np.copyto(K_work, K_mat)
-            K_work.flat[::n + 1] += shift
-            try:
-                L_holder[0] = scipy.linalg.cho_factor(
-                    K_work, lower=True, overwrite_a=True, check_finite=False)
-                return True
-            except scipy.linalg.LinAlgError:
-                return False
-
-        def solve_right_batch(Ktest, shifts_np, H_out_3d):
-            if len(shifts_np) == 0:
-                return True
-            Kte_T = np.ascontiguousarray(Ktest.T)
-            for j, shift in enumerate(shifts_np):
-                if not factor_shift(shift):
-                    return False
-                H_out_3d[j] = scipy.linalg.cho_solve(
-                    L_holder[0], Kte_T, check_finite=False).T
-            return True
-
-        def solve_factored_left(Y_rhs):
-            return scipy.linalg.cho_solve(
-                L_holder[0], Y_rhs, check_finite=False)
-
-        return {
-            "check_psd": factor_shift,
-            "solve_right_batch": solve_right_batch,
-            "factor_shift": factor_shift,
-            "solve_factored_left": solve_factored_left,
-        }
-
-    if backend.name == "cupy":  # pragma: no cover
-        import cupy
-        import cupyx.scipy.linalg
-        K_work = cupy.empty_like(K_mat)
-        L_holder = [None]
-        diag_idx = cupy.arange(n)
-
-        def factor_shift(shift):
-            K_work[...] = K_mat
-            K_work[diag_idx, diag_idx] += shift
-            try:
-                L_holder[0] = cupy.linalg.cholesky(K_work)
-                return True
-            except cupy.linalg.LinAlgError:
-                return False
-
-        def solve_right_batch(Ktest, shifts_np, H_out_3d):
-            if len(shifts_np) == 0:
-                return True
-            Kte_T = cupy.ascontiguousarray(Ktest.T)
-            for j, shift in enumerate(shifts_np):
-                if not factor_shift(shift):
-                    return False
-                Z = cupyx.scipy.linalg.solve_triangular(
-                    L_holder[0], Kte_T, lower=True, check_finite=False)
-                H_out_3d[j] = cupyx.scipy.linalg.solve_triangular(
-                    L_holder[0], Z, trans="T", lower=True,
-                    check_finite=False).T
-            return True
-
-        def solve_factored_left(Y_rhs):
-            Z = cupyx.scipy.linalg.solve_triangular(
-                L_holder[0], Y_rhs, lower=True, check_finite=False)
-            return cupyx.scipy.linalg.solve_triangular(
-                L_holder[0], Z, trans="T", lower=True, check_finite=False)
-
-        return {
-            "check_psd": factor_shift,
-            "solve_right_batch": solve_right_batch,
-            "factor_shift": factor_shift,
-            "solve_factored_left": solve_factored_left,
-        }
-
-    return None  # pragma: no cover
-
-
 def _build_cholesky_operator_spec(Ktrain, Ktest, a_sub_np, s_K, eps, ws,
                                   backend):
     """Build direct (L_op, H_mat, ca, k_op) operator via Cholesky + Neumann."""
@@ -543,7 +391,7 @@ def _build_cholesky_operator_spec(Ktrain, Ktest, a_sub_np, s_K, eps, ws,
     if len(neu_idx) > 0 and k_tot < ca:
         H_3d = backend.zeros_like(Ktest, shape=(k_tot, n_te, n_tr))
         if not ws["solve_right_batch"](
-                Ktest, a_sub_np[chol_idx], H_3d[:len(chol_idx)]):
+                Ktrain, Ktest, a_sub_np[chol_idx], H_3d[:len(chol_idx)]):
             return None
         a0_neu = float(np.min(a_sub_np[neu_idx]))
         inv_a0 = float(1.0 / a0_neu)
@@ -569,7 +417,7 @@ def _build_cholesky_operator_spec(Ktrain, Ktest, a_sub_np, s_K, eps, ws,
             H_chol = backend.zeros_like(
                 Ktest, shape=(len(chol_idx), n_te, n_tr))
             if not ws["solve_right_batch"](
-                    Ktest, a_sub_np[chol_idx], H_chol):
+                    Ktrain, Ktest, a_sub_np[chol_idx], H_chol):
                 return None
             for j, idx in enumerate(chol_idx):
                 H_3d[idx] = H_chol[j]
@@ -589,7 +437,7 @@ def _build_cholesky_operator_spec(Ktrain, Ktest, a_sub_np, s_K, eps, ws,
         return None, H_3d.reshape(ca * n_te, n_tr), ca, 0
 
     H_3d = backend.zeros_like(Ktest, shape=(ca, n_te, n_tr))
-    if not ws["solve_right_batch"](Ktest, a_sub_np, H_3d):
+    if not ws["solve_right_batch"](Ktrain, Ktest, a_sub_np, H_3d):
         return None
     return None, H_3d.reshape(ca * n_te, n_tr), ca, 0
 
@@ -605,14 +453,14 @@ def _score_cv_fold_cholesky(
 
     order = np.argsort(alphas_np)
     too_small_mask = None
-    if not ws["check_psd"](0.5 * alphas_np[order[0]]):
-        if not ws["check_psd"](0.5 * alphas_np[order[-1]]):
+    if not ws["check_psd"](Ktrain, 0.5 * alphas_np[order[0]]):
+        if not ws["check_psd"](Ktrain, 0.5 * alphas_np[order[-1]]):
             scores_fold[:, :] = _UNDERREGULARIZED_SCORE
             return True
         lo, hi = 0, len(order) - 1
         while lo + 1 < hi:
             mid = (lo + hi) // 2
-            if ws["check_psd"](0.5 * alphas_np[order[mid]]):
+            if ws["check_psd"](Ktrain, 0.5 * alphas_np[order[mid]]):
                 hi = mid
             else:
                 lo = mid
@@ -669,7 +517,7 @@ def _score_cv_fold_cholesky(
 
 def _try_refit_weights_cholesky(
         K, Y, target_indices_np, alphas_ii, n_targets_batch_refit,
-        max_unique_alphas, Y_in_cpu, device, backend):
+        max_unique_alphas, Y_in_cpu, device, backend, ws=None):
     """Refit dual weights via Cholesky per unique winning alpha if K is PSD."""
     alphas_ii_np = np.asarray(backend.to_numpy(alphas_ii), dtype=np.float64)
     unique_alphas, inv_idx = np.unique(alphas_ii_np, return_inverse=True)
@@ -689,8 +537,9 @@ def _try_refit_weights_cholesky(
     allowed_neg = max(
         tiny, min(max_psd_roundoff, clip_rtol * unique_alphas[0]))
 
-    ws = _make_cholesky_workspace(K, backend)
-    if ws is None or not ws["check_psd"](allowed_neg):
+    if ws is None:
+        ws = _make_cholesky_workspace(K, backend)
+    if ws is None or not ws["check_psd"](K, allowed_neg):
         return None
 
     n_samples = K.shape[0]
@@ -698,7 +547,9 @@ def _try_refit_weights_cholesky(
         K, shape=(n_samples, len(alphas_ii_np)), device="cpu")
     single_unique = len(unique_alphas) == 1
     for u_idx, alpha_u in enumerate(unique_alphas):
-        if not ws["factor_shift"](alpha_u):
+        ws["reset"]()
+        ws["factor"](K, float(alpha_u))
+        if not ws["succeeded"]():
             return None
         rel_pos = (None if single_unique else
                    np.flatnonzero(inv_idx == u_idx))
@@ -709,7 +560,7 @@ def _try_refit_weights_cholesky(
             cols_chunk = (cols_u[batch] if Y_in_cpu else
                           backend.to_gpu(cols_u[batch], device=device))
             Y_sub = backend.to_gpu(Y[:, cols_chunk], device=device)
-            weights_sub = ws["solve_factored_left"](Y_sub)
+            weights_sub = ws["solve"](Y_sub)
             dst_cols = batch if single_unique else rel_pos[batch]
             dual_weights[:, dst_cols] = backend.to_cpu(weights_sub)
             del Y_sub, weights_sub
@@ -1309,6 +1160,7 @@ def solve_multiple_kernel_ridge_random_search(
             else:
                 max_chol_refit = 0
 
+            refit_ws = None
             for ii in np.unique(best_gamma_indices[valid_winners]):
                 gamma = gammas[int(ii)]
                 target_indices_np = np.flatnonzero(best_gamma_indices == ii)
@@ -1321,12 +1173,15 @@ def solve_multiple_kernel_ridge_random_search(
                 K = _compute_weighted_kernel(gamma)
                 dual_weights = None
                 if max_chol_refit > 0:
+                    if refit_ws is None:
+                        refit_ws = _make_cholesky_workspace(K, backend)
                     dual_weights = _try_refit_weights_cholesky(
                         K=K, Y=Y, target_indices_np=target_indices_np,
                         alphas_ii=alphas_ii,
                         n_targets_batch_refit=n_targets_batch_refit,
                         max_unique_alphas=max_chol_refit,
-                        Y_in_cpu=Y_in_cpu, device=device, backend=backend)
+                        Y_in_cpu=Y_in_cpu, device=device, backend=backend,
+                        ws=refit_ws)
 
                 if dual_weights is None:
                     if diagonalize_method == "svd":

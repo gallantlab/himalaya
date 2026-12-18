@@ -1187,3 +1187,74 @@ def test_weighted_kernel_ridge_neginf_deltas_and_unequal_kernel_scales(
     ).fit(Ks, Y2)
     assert_array_almost_equal(
         wkr_refit.score(Ks, Y2), mkr.score(Ks, Y2), decimal=2)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_weighted_kernel_ridge_sigmoid_strongly_indefinite(backend):
+    backend = set_backend(backend)
+    rng = np.random.RandomState(0)
+    X = backend.asarray(rng.randn(50, 5), backend.float64)
+    Y = backend.asarray(rng.randn(50, 3), backend.float64)
+    alpha = 1.0
+
+    # Single sigmoid kernel matches scikit-learn KernelRidge.
+    model = WeightedKernelRidge(
+        alpha=alpha, kernels=["sigmoid"], solver="eigenvalues")
+    K = backend.to_numpy(model._get_kernels(X))[0]
+    assert np.linalg.eigvalsh(K)[0] < -2 * alpha
+
+    model.fit(X, Y)
+    dual_coef = backend.to_numpy(model.dual_coef_)
+    assert np.all(np.isfinite(dual_coef))
+
+    reference = sklearn.kernel_ridge.KernelRidge(alpha=alpha, kernel="sigmoid")
+    reference.fit(backend.to_numpy(X), backend.to_numpy(Y))
+    if backend.name == "torch_mps":
+        np.testing.assert_allclose(
+            dual_coef, reference.dual_coef_, rtol=1e-4, atol=1e-3)
+        np.testing.assert_allclose(
+            backend.to_numpy(model.predict(X)),
+            reference.predict(backend.to_numpy(X)), rtol=1e-4, atol=1e-3)
+    else:
+        assert_array_almost_equal(dual_coef, reference.dual_coef_, decimal=5)
+        assert_array_almost_equal(model.predict(X), reference.predict(
+            backend.to_numpy(X)), decimal=5)
+
+    # Multi-kernel tuple containing "sigmoid" also preserves negative eigs.
+    deltas_np = np.array([[-2.0, -2.0, 0.5], [0.5, 0.5, 0.5]])
+    model_multi = WeightedKernelRidge(
+        alpha=alpha, deltas=backend.asarray(deltas_np, backend.float64),
+        kernels=("linear", "sigmoid"), solver="eigenvalues")
+    Ks_np = backend.to_numpy(model_multi._get_kernels(X))
+    K_0 = np.exp(deltas_np[0, 0]) * Ks_np[0] + np.exp(deltas_np[1, 0]) * Ks_np[1]
+    assert np.linalg.eigvalsh(K_0)[0] < -2 * alpha
+
+    model_multi.fit(X, Y)
+    Y_np = backend.to_numpy(Y)
+    w_refs = []
+    pred_refs = []
+    for tt in range(Y_np.shape[1]):
+        K_t = (np.exp(deltas_np[0, tt]) * Ks_np[0]
+               + np.exp(deltas_np[1, tt]) * Ks_np[1])
+        w_t = np.linalg.solve(K_t + alpha * np.eye(50), Y_np[:, tt])
+        w_refs.append(w_t)
+        pred_refs.append(K_t @ w_t)
+    w_ref = np.column_stack(w_refs)
+    pred_ref = np.column_stack(pred_refs)
+    if backend.name == "torch_mps":
+        np.testing.assert_allclose(
+            backend.to_numpy(model_multi.dual_coef_), w_ref,
+            rtol=1e-4, atol=1e-3)
+        np.testing.assert_allclose(
+            backend.to_numpy(model_multi.predict(X)), pred_ref,
+            rtol=1e-4, atol=1e-3)
+    else:
+        assert_array_almost_equal(model_multi.dual_coef_, w_ref, decimal=5)
+        assert_array_almost_equal(model_multi.predict(X), pred_ref, decimal=5)
+
+    # Explicit solver_params overrides default negative_eigenvalues="ignore".
+    model_err = WeightedKernelRidge(
+        alpha=alpha, kernels=["sigmoid"], solver="eigenvalues",
+        solver_params={"negative_eigenvalues": "error"})
+    with pytest.raises(RuntimeError, match="Negative eigenvalues"):
+        model_err.fit(X, Y)
