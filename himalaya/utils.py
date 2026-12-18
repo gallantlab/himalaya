@@ -259,7 +259,10 @@ def skip_torch_mps_precision_checks(backend, estimator, check,
             ],
             'MultipleKernelRidgeCV_': [
                 'check_methods_subset_invariance'
-            ]
+            ],
+            'SparseGroupLassoCV_': [
+                'check_supervised_y_2d'
+            ],
         }
 
     # Only apply to torch_mps backend
