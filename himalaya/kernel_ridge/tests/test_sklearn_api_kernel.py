@@ -904,6 +904,15 @@ def test_kernel_ridge_sigmoid_strongly_indefinite(backend):
 
     reference = sklearn.kernel_ridge.KernelRidge(alpha=alpha, kernel="sigmoid")
     reference.fit(backend.to_numpy(X), backend.to_numpy(Y))
-    assert_array_almost_equal(dual_coef, reference.dual_coef_, decimal=5)
-    assert_array_almost_equal(model.predict(X), reference.predict(
-        backend.to_numpy(X)), decimal=5)
+    if backend.name == "torch_mps":
+        # torch_mps operates in float32; dual_coef has magnitude ~100, so use
+        # relative tolerance instead of fixed absolute decimal precision.
+        np.testing.assert_allclose(
+            dual_coef, reference.dual_coef_, rtol=1e-4, atol=1e-3)
+        np.testing.assert_allclose(
+            backend.to_numpy(model.predict(X)),
+            reference.predict(backend.to_numpy(X)), rtol=1e-4, atol=1e-3)
+    else:
+        assert_array_almost_equal(dual_coef, reference.dual_coef_, decimal=5)
+        assert_array_almost_equal(model.predict(X), reference.predict(
+            backend.to_numpy(X)), decimal=5)
