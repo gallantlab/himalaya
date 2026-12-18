@@ -275,3 +275,76 @@ def test_solve_group_ridge_random_search_Y_in_cpu(backend):
 
     # Results should be on CPU (since Y_in_cpu=True)
     assert not backend.is_in_gpu(cv_scores)
+
+
+@pytest.mark.parametrize('fit_intercept', [False, True])
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_group_ridge_random_search_winner_take_all_and_fast_paths(
+        backend, fit_intercept):
+    """Test zero-gamma winner-take-all candidates (np.eye) and equivalence
+    between fast built-in scoring and generic custom callable scoring."""
+    from himalaya.scoring import l2_neg_loss
+    backend = set_backend(backend)
+
+    Xs, Y, _ = _create_dataset(backend)
+    alphas = backend.asarray_like(backend.logspace(-2, 14, 16), Xs[0])
+    gammas = backend.asarray_like(np.eye(len(Xs)), Xs[0])
+    cv = sklearn.model_selection.KFold(n_splits=5, shuffle=False)
+
+    def custom_l2(y_true, y_pred):
+        return l2_neg_loss(y_true, y_pred)
+
+    res_fast = solve_group_ridge_random_search(
+        Xs, Y, n_iter=gammas, alphas=alphas, score_func=l2_neg_loss,
+        cv=cv, fit_intercept=fit_intercept, return_weights=True,
+        n_targets_batch=2, progress_bar=False)
+    res_ref = solve_group_ridge_random_search(
+        Xs, Y, n_iter=gammas, alphas=alphas, score_func=custom_l2,
+        cv=cv, fit_intercept=fit_intercept, return_weights=True,
+        n_alphas_batch=4, progress_bar=False)
+
+    decimal = 3 if backend.name == "torch_mps" else 10
+    assert not np.any(np.isnan(backend.to_numpy(res_fast[1])))
+    assert not np.any(np.isnan(backend.to_numpy(res_fast[2])))
+    assert_array_almost_equal(res_fast[2], res_ref[2], decimal=decimal)
+    assert_array_almost_equal(res_fast[1], res_ref[1], decimal=decimal)
+    if fit_intercept:
+        assert_array_almost_equal(res_fast[3], res_ref[3], decimal=decimal)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_group_ridge_random_search_options_and_errors(backend):
+    backend = set_backend(backend)
+    Xs, Y, gammas = _create_dataset(backend)
+    alphas = backend.asarray_like(backend.logspace(-2, 3, 6), Xs[0])
+
+    deltas, weights, cv_scores = solve_group_ridge_random_search(
+        Xs, backend.to_cpu(Y), n_iter=4, alphas=alphas, local_alpha=False,
+        jitter_alphas=True, random_state=0, return_weights=True,
+        n_targets_batch_refit=2, Y_in_cpu=True, progress_bar=False)
+    deltas_np = backend.to_numpy(deltas)
+    for row in deltas_np:
+        assert np.allclose(row[0], row)
+    assert weights.shape == (sum(X.shape[1] for X in Xs), Y.shape[1])
+    assert cv_scores.shape == (4, Y.shape[1])
+
+    # Scalar alpha and fit_intercept=True with return_weights=False
+    _, weights_none, _, intercept_none = solve_group_ridge_random_search(
+        Xs, Y, n_iter=gammas, alphas=1.0, fit_intercept=True,
+        return_weights=False, progress_bar=False)
+    assert weights_none is None
+    assert intercept_none is None
+
+    # Warning when n_samples < n_features
+    with pytest.warns(UserWarning, match="slower than solving multiple-kernel"):
+        solve_group_ridge_random_search(
+            [X[:10] for X in Xs], Y[:10], n_iter=gammas, alphas=1.0,
+            cv=2, progress_bar=False, warn=True)
+
+    with pytest.raises(ValueError, match="Unknown parameter n_iter"):
+        solve_group_ridge_random_search(
+            Xs, Y, n_iter=backend.ones_like(Y, shape=(2, )))
+
+    with pytest.raises(ValueError, match="Unknown method"):
+        solve_group_ridge_random_search(
+            Xs, Y, n_iter=gammas, diagonalize_method="eigh")

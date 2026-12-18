@@ -230,3 +230,104 @@ def test_correlation_score_split(backend, dtype_str):
     s_1 = correlation_score_split(y_true, y_pred)
     s_2 = correlation_score(y_true, y_pred.sum(0))
     assert_array_almost_equal(s_1.sum(0), s_2, decimal=5)
+
+
+@pytest.mark.parametrize('dtype_str', ["float32", "float64"])
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_large_3d_squared_error_sum(backend, dtype_str):
+    if backend == "torch_mps" and dtype_str == "float64":
+        pytest.skip("torch_mps does not support float64")
+    backend = set_backend(backend)
+    dtype = getattr(backend, dtype_str)
+    # 64 * 1024 = 65536 >= 65536 triggers 2D slice buffer loop on CPU
+    y_pred = backend.asarray(backend.randn(3, 64, 1024), dtype=dtype)
+    y_true = backend.asarray(backend.randn(64, 1024), dtype=dtype)
+    y_true[:, 0] = 5.0  # constant target exercises var == 0 handling
+
+    l2_large = l2_neg_loss(y_true, y_pred)
+    l2_ref = backend.concatenate([
+        l2_neg_loss(y_true[:, :512], y_pred[:, :, :512]),
+        l2_neg_loss(y_true[:, 512:], y_pred[:, :, 512:]),
+    ], 1)
+    assert_array_almost_equal(l2_large, l2_ref, decimal=5)
+
+    r2_large = r2_score(y_true, y_pred)
+    r2_ref = backend.concatenate([
+        r2_score(y_true[:, :512], y_pred[:, :, :512]),
+        r2_score(y_true[:, 512:], y_pred[:, :, 512:]),
+    ], 1)
+    assert_array_almost_equal(r2_large, r2_ref, decimal=5)
+    assert_array_almost_equal(r2_large[:, 0],
+                              backend.zeros_like(r2_large[:, 0]))
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_large_3d_squared_error_sum_dtype_and_broadcast(backend):
+    # The buffered path of _squared_error_sum (CPU, 3D y_pred,
+    # n_samples * n_targets >= 65536) builds its buffer from y_true's dtype.
+    # check_arrays casts y_pred to y_true's dtype first, so the buffer always
+    # matches y_pred. A broadcastable y_true of shape (n_samples, 1) must give
+    # the same result as the plain formula.
+    import numpy as np
+    backend = set_backend(backend)
+    rng = np.random.RandomState(0)
+    n_samples, n_targets = 64, 1024
+    y_pred_np = rng.randn(3, n_samples, n_targets)
+
+    # mixed precision: y_true float32, y_pred float64
+    y_true_np = rng.randn(n_samples, n_targets).astype(np.float32)
+    y_pred_cast = y_pred_np.astype(np.float32).astype(np.float64)
+    ref = -((y_true_np - y_pred_cast) ** 2).sum(1) / n_samples
+    l2 = l2_neg_loss(backend.asarray(y_true_np),
+                     backend.asarray(y_pred_np, dtype=backend.float64))
+    assert_array_almost_equal(l2, ref, decimal=3)
+
+    # broadcastable y_true of shape (n_samples, 1)
+    y_true_col = rng.randn(n_samples, 1)
+    ref = -((y_true_col - y_pred_np) ** 2).sum(1) / n_samples
+    l2 = l2_neg_loss(backend.asarray(y_true_col, dtype=backend.float64),
+                     backend.asarray(y_pred_np, dtype=backend.float64))
+    assert_array_almost_equal(l2, ref, decimal=8)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_squared_error_sum_byte_threshold(backend, monkeypatch):
+    import numpy as np
+    backend = set_backend(backend)
+    rng = np.random.RandomState(1)
+    # 32 * 1024 = 32768 elements: 256 KiB in float64 (buffered on CPU) vs
+    # 128 KiB in float32 (below _CPU_3D_SLICE_BUFFER_MIN_BYTES).
+    y_pred_32 = backend.asarray(
+        rng.randn(3, 32, 1024), dtype=backend.float32)
+    y_true_32 = backend.asarray(rng.randn(32, 1024), dtype=backend.float32)
+
+    orig_zeros_like = backend.zeros_like
+    alloc_shapes = []
+
+    def _recording_zeros_like(*args, **kwargs):
+        alloc_shapes.append(kwargs.get("shape"))
+        return orig_zeros_like(*args, **kwargs)
+
+    monkeypatch.setattr(backend, "zeros_like", _recording_zeros_like)
+
+    l2_32 = l2_neg_loss(y_true_32, y_pred_32)
+    assert len(alloc_shapes) == 0
+    l2_32_ref = backend.concatenate([
+        l2_neg_loss(y_true_32[:, :512], y_pred_32[:, :, :512]),
+        l2_neg_loss(y_true_32[:, 512:], y_pred_32[:, :, 512:]),
+    ], 1)
+    assert_array_almost_equal(l2_32, l2_32_ref, decimal=5)
+
+    if backend.name != "torch_mps":
+        alloc_shapes.clear()
+        y_pred_64 = backend.asarray(
+            rng.randn(3, 32, 1024), dtype=backend.float64)
+        y_true_64 = backend.asarray(rng.randn(32, 1024), dtype=backend.float64)
+        l2_64 = l2_neg_loss(y_true_64, y_pred_64)
+        if not backend.is_in_gpu(y_pred_64):
+            assert alloc_shapes == [(3, 1024), (32, 1024)]
+        l2_64_ref = backend.concatenate([
+            l2_neg_loss(y_true_64[:, :512], y_pred_64[:, :, :512]),
+            l2_neg_loss(y_true_64[:, 512:], y_pred_64[:, :, 512:]),
+        ], 1)
+        assert_array_almost_equal(l2_64, l2_64_ref, decimal=10)

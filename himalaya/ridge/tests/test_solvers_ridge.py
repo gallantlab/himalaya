@@ -122,3 +122,19 @@ def test_different_number_of_samples(solver_name, backend):
 
     with pytest.raises(ValueError, match="same number of samples"):
         solver(X[:4], Y[:3])
+
+
+@pytest.mark.parametrize('many_targets', [False, True])
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_solve_ridge_svd_scalar_alpha(backend, many_targets):
+    backend = set_backend(backend)
+    X, Y, _ = _create_dataset(backend, many_targets=many_targets)
+    solver = RIDGE_SOLVERS["svd"]
+
+    w_scalar = solver(X, Y, alpha=1.5, n_targets_batch=7, warn=False)
+    alpha_vec = backend.full_like(Y, fill_value=1.5, shape=Y.shape[1])
+    w_vec = solver(X, Y, alpha=alpha_vec, n_targets_batch=7, warn=False)
+    assert_array_almost_equal(w_scalar, w_vec)
+
+    with pytest.raises(ValueError, match="Unknown method"):
+        solver(X, Y, alpha=1.5, method="invalid", warn=False)

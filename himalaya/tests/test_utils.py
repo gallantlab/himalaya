@@ -157,6 +157,7 @@ def test_skip_torch_mps_precision_checks():
         ('WeightedKernelRidge_', 'check_sample_weight_equivalence_on_dense_data'),
         ('WeightedKernelRidge_', 'check_sample_weight_equivalence_on_sparse_data'),
         ('WeightedKernelRidge_', 'check_methods_subset_invariance'),
+        ('WeightedKernelRidge_', 'check_methods_sample_order_invariance'),
         ('MultipleKernelRidgeCV_', 'check_methods_subset_invariance'),
     ]
     for estimator_name, check_name in default_cases:

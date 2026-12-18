@@ -4,13 +4,18 @@ import numbers
 import numpy as np
 
 from ..backend import get_backend
-from ..backend._utils import _dtype_to_str
+from ..backend._utils import _array_itemsize, _dtype_to_str
 from ..progress_bar import bar
 from ..scoring import l2_neg_loss
 from ..validation import check_random_state
 from ..validation import check_cv
 from ..kernel_ridge import generate_dirichlet_samples
-from ..kernel_ridge._random_search import _select_best_alphas
+from ..kernel_ridge._random_search import (
+    _default_gpu_refit_batch,
+    _prepare_cv_splits,
+    _score_cv_fold_from_decomposition,
+    _select_best_alphas,
+)
 
 
 def solve_group_ridge_random_search(
@@ -69,7 +74,8 @@ def solve_group_ridge_random_search(
         Used for memory reasons. If None, uses all n_targets at once.
     n_targets_batch_refit : int or None
         Size of the batch for over targets during refit.
-        Used for memory reasons. If None, uses all n_targets at once.
+        Used for memory reasons. If None, uses ``n_targets_batch`` on CPU and
+        a working-memory-bounded batch (up to 8192 targets) on GPU.
     n_alphas_batch : int or None
         Size of the batch for over alphas. Used for memory reasons.
         If None, uses all n_alphas at once.
@@ -134,17 +140,17 @@ def solve_group_ridge_random_search(
     Xs = [backend.asarray(X, dtype=dtype, device=device) for X in Xs]
 
     # stack all features
-    X_ = backend.concatenate(Xs, 1)
+    X_raw = backend.concatenate(Xs, 1)
     n_features_list = [X.shape[1] for X in Xs]
-    n_features = X_.shape[1]
+    n_features = X_raw.shape[1]
     start_and_end = np.concatenate([[0], np.cumsum(n_features_list)])
     slices = [
-        slice(start, end)
+        slice(int(start), int(end))
         for start, end in zip(start_and_end[:-1], start_and_end[1:])
     ]
     del Xs
 
-    n_samples, n_features = X_.shape
+    n_samples, n_features = X_raw.shape
     if n_samples < n_features and warn:
         warnings.warn(
             "Solving banded ridge is slower than solving multiple-kernel ridge"
@@ -154,30 +160,35 @@ def solve_group_ridge_random_search(
             "himalaya.kernel_ridge.solve_multiple_kernel_ridge_random_search "
             "would be faster. Use warn=False to silence this warning.",
             UserWarning)
-    if X_.shape[0] != Y.shape[0]:
+    if X_raw.shape[0] != Y.shape[0]:
         raise ValueError("X and Y must have the same number of samples.")
+
+    if diagonalize_method != "svd":
+        raise ValueError("Unknown method=%r." % (diagonalize_method, ))
 
     X_offset, Y_offset = None, None
     if fit_intercept:
-        X_offset = X_.mean(0)
+        X_offset = X_raw.mean(0)
         Y_offset = Y.mean(0)
-        X_ = X_ - X_offset
+        X_raw = X_raw - X_offset
         Y = Y - Y_offset
 
     n_samples, n_targets = Y.shape
     if n_targets_batch is None:
         n_targets_batch = n_targets
     if n_targets_batch_refit is None:
-        n_targets_batch_refit = n_targets_batch
+        if backend.is_in_gpu(gammas):
+            n_targets_batch_refit = _default_gpu_refit_batch(
+                n_targets_batch, max(n_samples, n_features),
+                _array_itemsize(X_raw))
+        else:
+            n_targets_batch_refit = n_targets_batch
     if n_alphas_batch is None:
         n_alphas_batch = len(alphas)
 
     cv = check_cv(cv, Y)
     n_splits = cv.get_n_splits()
-    for train, val in cv.split(Y):
-        if len(val) == 0 or len(train) == 0:
-            raise ValueError("Empty train or validation set. "
-                             "Check that `cv` is correctly defined.")
+    splits = _prepare_cv_splits(cv, Y, device, Y_in_cpu, backend)
 
     random_generator, given_alphas = None, None
     if jitter_alphas:
@@ -191,6 +202,7 @@ def solve_group_ridge_random_search(
                                    device="cpu")
     current_best_scores = backend.full_like(gammas, fill_value=-backend.inf,
                                             shape=n_targets)
+    best_gamma_indices = np.full(n_targets, -1, dtype=np.int64)
 
     # initialize refit ridge weights
     refit_weights = None
@@ -199,70 +211,62 @@ def solve_group_ridge_random_search(
                                            shape=(n_features, n_targets),
                                            device="cpu")
 
+    feature_scales = backend.ones_like(X_raw, shape=(n_features, ))
+    epsilon = np.finfo(_dtype_to_str(dtype)).eps
+    scores = backend.zeros_like(gammas,
+                                shape=(n_splits, len(alphas), n_targets))
+
+    def _set_feature_scales(gamma_vec):
+        sqrt_g = backend.sqrt(gamma_vec)
+        for kk in range(n_spaces):
+            feature_scales[slices[kk]] = sqrt_g[kk]
+
+    def _scaled_rows(rows):
+        # Copy and scale only the rows of one fold, so that no full scaled
+        # copy of X_raw is kept on the device during cross-validation.
+        if isinstance(rows, tuple):
+            s1, s2 = rows
+            X_rows = backend.concatenate([X_raw[s1], X_raw[s2]], 0)
+        elif isinstance(rows, slice):
+            return X_raw[rows] * feature_scales
+        else:
+            X_rows = X_raw[rows]  # advanced indexing returns a copy
+        X_rows *= feature_scales
+        return X_rows
+
     for ii, gamma in enumerate(
             bar(gammas, '%d random sampling with cv' % len(gammas),
                 use_it=progress_bar)):
 
-        for kk in range(n_spaces):
-            X_[:, slices[kk]] *= backend.sqrt(gamma[kk])
+        _set_feature_scales(gamma)
 
         if jitter_alphas:
             noise = backend.asarray_like(random_generator.rand(), alphas)
             alphas = given_alphas * (10 ** (noise - 0.5))
 
-        scores = backend.zeros_like(gammas,
-                                    shape=(n_splits, len(alphas), n_targets))
-        for jj, (train, test) in enumerate(cv.split(X_)):
-            train = backend.to_gpu(train, device=device)
-            test = backend.to_gpu(test, device=device)
-            Xtrain, Xtest = X_[train], X_[test]
+        for jj, (train_dev, test_dev, train_y, test_y) in enumerate(splits):
+            Xtrain = _scaled_rows(train_dev)
+            Xtest = _scaled_rows(test_dev)
 
             if fit_intercept:
-                Xtrain_mean = X_[train].mean(0)
-                Xtrain = X_[train] - Xtrain_mean
-                Xtest = X_[test] - Xtrain_mean
+                Xtrain_mean = Xtrain.mean(0)
+                Xtrain -= Xtrain_mean
+                Xtest -= Xtrain_mean
 
-            # When Y stays on CPU, convert indices back to CPU to index it
-            if Y_in_cpu:
-                train = backend.to_cpu(train)
-                test = backend.to_cpu(test)
+            U, eigenvalues, Vt = backend.svd(Xtrain, full_matrices=False)
+            C = backend.matmul(Xtest, Vt.T)
+            ev_weighting = eigenvalues[None, :] / (
+                alphas[:, None] + (eigenvalues ** 2)[None, :])
 
-            for matrix, alpha_batch in _decompose_ridge(
-                    Xtrain=Xtrain, alphas=alphas, negative_eigenvalues="nan",
-                    n_alphas_batch=n_alphas_batch, method=diagonalize_method):
-                # n_alphas_batch, n_features, n_samples_train = \
-                # matrix.shape
-                matrix = backend.matmul(Xtest, matrix)
-                # n_alphas_batch, n_samples_test, n_samples_train = \
-                # matrix.shape
-
-                predictions = None
-                for start in range(0, n_targets, n_targets_batch):
-                    batch = slice(start, start + n_targets_batch)
-                    Ytrain = backend.to_gpu(Y[:, batch][train], device=device)
-                    Ytest = backend.to_gpu(Y[:, batch][test], device=device)
-                    if fit_intercept:
-                        Ytrain_mean = Ytrain.mean(0)
-                        Ytrain = Ytrain - Ytrain_mean
-                        Ytest = Ytest - Ytrain_mean
-
-                    predictions = backend.matmul(matrix, Ytrain)
-                    # n_alphas_batch, n_samples_test, n_targets_batch = \
-                    # predictions.shape
-
-                    with warnings.catch_warnings():
-                        warnings.filterwarnings("ignore", category=UserWarning)
-                        scores[jj, alpha_batch,
-                               batch] = score_func(Ytest, predictions)
-                        # n_alphas_batch, n_targets_batch = score.shape
-                    del Ytrain, Ytest
-
-                # make small alphas impossible to select
-                too_small_alphas = backend.isnan(matrix[:, 0, 0])
-                scores[jj, alpha_batch, :][too_small_alphas] = -1e5
-
-                del matrix, predictions
-            del train, test, Xtrain, Xtest
+            _score_cv_fold_from_decomposition(
+                C=C, U=U, ev_weighting=ev_weighting,
+                too_small_alphas=None, Y=Y,
+                train_y=train_y, test_y=test_y,
+                fit_intercept=fit_intercept, score_func=score_func,
+                scores_fold=scores[jj], n_targets_batch=n_targets_batch,
+                n_alphas_batch=n_alphas_batch, device=device, backend=backend,
+                Y_in_cpu=Y_in_cpu)
+            del Xtrain, Xtest, U, eigenvalues, Vt, C, ev_weighting
 
         # select best alphas
         alphas_argmax, cv_scores_ii = _select_best_alphas(
@@ -270,75 +274,64 @@ def solve_group_ridge_random_search(
         cv_scores[ii, :] = backend.to_cpu(cv_scores_ii)
 
         # update best_gammas and best_alphas
-        epsilon = np.finfo(_dtype_to_str(dtype)).eps
-        mask = cv_scores_ii > current_best_scores + epsilon
-        current_best_scores[mask] = cv_scores_ii[mask]
-        best_gammas[:, mask] = gamma[:, None]
-        best_alphas[mask] = alphas[alphas_argmax[mask]]
+        if local_alpha:
+            mask = cv_scores_ii > current_best_scores + epsilon
+        else:
+            update = cv_scores_ii.mean() > current_best_scores.mean() + epsilon
+            mask = backend.full_like(cv_scores_ii, fill_value=update,
+                                     dtype=bool)
+        if backend.any(mask):
+            current_best_scores[mask] = cv_scores_ii[mask]
+            best_gammas[:, mask] = gamma[:, None]
+            best_alphas[mask] = alphas[alphas_argmax[mask]]
+            best_gamma_indices[backend.to_numpy(mask)] = ii
 
-        # compute primal or dual weights on the entire dataset (nocv)
-        if return_weights:
-            update_indices = backend.flatnonzero(mask)
-            if Y_in_cpu:
-                update_indices = backend.to_cpu(update_indices)
-            if len(update_indices) > 0:
+        del mask
+    del scores
 
-                # refit weights only for alphas used by at least one target
-                used_alphas = backend.unique(best_alphas[mask])
+    # Refit primal weights on the entire dataset once per winning gamma.
+    if return_weights:
+        valid_winners = best_gamma_indices >= 0
+        if np.any(valid_winners):
+            for ii in np.unique(best_gamma_indices[valid_winners]):
+                gamma = gammas[int(ii)]
+                target_indices_np = np.flatnonzero(best_gamma_indices == ii)
+                target_indices_dev = backend.to_gpu(
+                    target_indices_np, device=device)
+                target_indices_y = (target_indices_np
+                                    if Y_in_cpu else target_indices_dev)
+                alphas_ii = best_alphas[target_indices_dev]
+
+                _set_feature_scales(gamma)
+                X_ = X_raw * feature_scales
+                U, s, Vt = backend.svd(X_, full_matrices=False)
+                del X_
+                s2 = s ** 2
+
                 primal_weights = backend.zeros_like(
-                    X_, shape=(n_features, len(update_indices)), device="cpu")
-                for matrix, alpha_batch in _decompose_ridge(
-                        Xtrain=X_, alphas=used_alphas,
-                        negative_eigenvalues="zeros",
-                        n_alphas_batch=min(len(used_alphas), n_alphas_batch),
-                        method=diagonalize_method):
-
-                    for start in range(0, len(update_indices),
-                                       n_targets_batch_refit):
-                        batch = slice(start, start + n_targets_batch_refit)
-
-                        weights = backend.matmul(
-                            matrix,
-                            backend.to_gpu(Y[:, update_indices[batch]],
-                                           device=device))
-                        # used_n_alphas_batch, n_features, n_targets_batch = \
-                        # weights.shape
-
-                        # select alphas corresponding to best cv_score
-                        alphas_indices = backend.searchsorted(
-                            used_alphas, best_alphas[mask][batch])
-                        # mask targets whose selected alphas are outside the
-                        # alpha batch
-                        mask2 = backend.isin(
-                            alphas_indices,
-                            backend.arange(len(used_alphas))[alpha_batch])
-                        # get indices in alpha_batch
-                        alphas_indices = backend.searchsorted(
-                            backend.arange(len(used_alphas))[alpha_batch],
-                            alphas_indices[mask2])
-                        # update corresponding weights
-                        mask_target = backend.arange(weights.shape[2])
-                        mask_target = backend.to_gpu(mask_target)[mask2]
-                        tmp = weights[alphas_indices, :, mask_target]
-                        primal_weights[:, batch][:, backend.to_cpu(mask2)] = \
-                            backend.to_cpu(tmp).T
-                        del weights, alphas_indices, mask2, mask_target
-                    del matrix
+                    gammas, shape=(n_features, len(target_indices_np)),
+                    device="cpu")
+                Ut = U.T
+                Vt_T = Vt.T
+                for start in range(0, len(target_indices_np),
+                                   n_targets_batch_refit):
+                    batch = slice(start, start + n_targets_batch_refit)
+                    Y_sub = backend.to_gpu(
+                        Y[:, target_indices_y[batch]], device=device)
+                    Ut_Y = backend.matmul(Ut, Y_sub)
+                    Ut_Y *= s[:, None] / (
+                        s2[:, None] + alphas_ii[batch][None, :])
+                    weights_sub = backend.matmul(Vt_T, Ut_Y)
+                    primal_weights[:, batch] = backend.to_cpu(weights_sub)
+                    del Y_sub, Ut_Y, weights_sub
+                del U, s, s2, Vt, Vt_T
 
                 # multiply again by np.sqrt(g), as we then want to use
                 # the primal weights on the unscaled features Xs, and not
                 # on the scaled features (np.sqrt(g) * Xs)
-                for kk in range(n_spaces):
-                    primal_weights[slices[kk]] *= backend.to_cpu(
-                        backend.sqrt(gamma[kk]))
-                refit_weights[:, backend.to_cpu(mask)] = primal_weights
+                primal_weights *= backend.to_cpu(feature_scales)[:, None]
+                refit_weights[:, target_indices_np] = primal_weights
                 del primal_weights
-
-            del update_indices
-        del mask
-
-        for kk in range(n_spaces):
-            X_[:, slices[kk]] /= backend.sqrt(gamma[kk])
 
     deltas = backend.log(best_gammas) - backend.log(best_alphas[None, :])
 
@@ -349,92 +342,6 @@ def solve_group_ridge_random_search(
         return deltas, refit_weights, cv_scores, intercept
     else:
         return deltas, refit_weights, cv_scores
-
-
-def _decompose_ridge(Xtrain, alphas, n_alphas_batch=None, method="svd",
-                     negative_eigenvalues="zeros"):
-    """Precompute resolution matrices for ridge predictions.
-
-    To compute the prediction::
-
-        Ytest_hat = Xtest @ (XTX + alphas * Id)^-1 @ Xtrain^T @ Ytrain
-
-        where XTX = Xtrain^T @ Xtrain,
-
-    this function precomputes::
-
-        matrices = (XTX + alphas * Id)^-1 @ Xtrain^T.
-
-    Parameters
-    ----------
-    Xtrain : array of shape (n_samples_train, n_features)
-        Concatenated input features.
-    alphas : float, or array of shape (n_alphas, )
-        Range of ridge regularization parameter.
-    n_alphas_batch : int or None
-        If not None, returns a generator over batches of alphas.
-    method : str in {"svd"}
-        Method used to diagonalize the kernel.
-    negative_eigenvalues : str in {"nan", "error", "zeros"}
-        If the decomposition leads to negative eigenvalues (wrongly emerging
-        from float32 errors):
-            - "error" raises an error.
-            - "zeros" replaces them with zeros.
-            - "nan" returns nans if the regularization does not compensate
-                twice the smallest negative value, else it ignores the problem.
-
-    Returns
-    -------
-    matrices : array of shape (n_alphas, n_samples_test, n_samples_train) or \
-        (n_alphas, n_features, n_samples_train) if test is not None
-        Precomputed resolution matrices.
-    alpha_batch : slice
-        Slice of the batch of alphas.
-    """
-    backend = get_backend()
-
-    use_alpha_batch = n_alphas_batch is not None
-    if n_alphas_batch is None:
-        n_alphas_batch = len(alphas)
-
-    if method == "svd":
-        # SVD: X = U @ np.diag(eigenvalues) @ Vt
-        U, eigenvalues, Vt = backend.svd(Xtrain, full_matrices=False)
-    else:
-        raise ValueError("Unknown method=%r." % (method, ))
-
-    for start in range(0, len(alphas), n_alphas_batch):
-        batch = slice(start, start + n_alphas_batch)
-
-        ev_weighting = eigenvalues / (alphas[batch, None] + eigenvalues ** 2)
-
-        # negative eigenvalues can emerge from incorrect kernels,
-        # or from float32
-        if eigenvalues[0] < 0:
-            if negative_eigenvalues == "nan":
-                ev_weighting[alphas[batch] < -eigenvalues[0] * 2, :] = \
-                    backend.asarray(backend.nan, type=ev_weighting.dtype)
-
-            elif negative_eigenvalues == "zeros":
-                eigenvalues[eigenvalues < 0] = 0
-
-            elif negative_eigenvalues == "error":
-                raise RuntimeError(
-                    "Negative eigenvalues. Make sure the kernel is positive "
-                    "semi-definite, increase the regularization alpha, or use"
-                    "another solver.")
-            else:
-                raise ValueError("Unknown negative_eigenvalues=%r." %
-                                 (negative_eigenvalues, ))
-
-        matrices = backend.matmul(Vt.T, ev_weighting[:, :, None] * U.T)
-
-        if use_alpha_batch:
-            yield matrices, batch
-        else:
-            return matrices, batch
-
-        del matrices
 
 
 #: Dictionary with all group ridge solvers
@@ -472,7 +379,8 @@ def solve_ridge_cv_svd(X, Y, alphas=1.0, fit_intercept=False,
         Used for memory reasons. If None, uses all n_targets at once.
     n_targets_batch_refit : int or None
         Size of the batch for over targets during refit.
-        Used for memory reasons. If None, uses all n_targets at once.
+        Used for memory reasons. If None, uses ``n_targets_batch`` on CPU and
+        a working-memory-bounded batch (up to 8192 targets) on GPU.
     n_alphas_batch : int or None
         Size of the batch for over alphas. Used for memory reasons.
         If None, uses all n_alphas at once.

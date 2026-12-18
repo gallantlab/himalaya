@@ -3,12 +3,17 @@
 To use this backend, call ``himalaya.backend.set_backend("numpy")``.
 """
 import numpy as np
-try:
-    import scipy.linalg as linalg
-    use_scipy = True
-except ImportError:
-    import numpy.linalg as linalg
-    use_scipy = False
+
+
+def eigh(X, **kwargs):
+    if kwargs:
+        import scipy.linalg
+        return scipy.linalg.eigh(X, **kwargs)
+    try:
+        return np.linalg.eigh(X)
+    except np.linalg.LinAlgError:
+        import scipy.linalg
+        return scipy.linalg.eigh(X, driver="evr")
 
 ###############################################################################
 
@@ -75,8 +80,7 @@ bool = np.bool_
 float32 = np.float32
 float64 = np.float64
 int32 = np.int32
-eigh = linalg.eigh
-norm = linalg.norm
+norm = np.linalg.norm
 log = np.log
 exp = np.exp
 arange = np.arange
@@ -203,11 +207,18 @@ def asarray(a, dtype=None, order=None, device=None):
 
 
 def svd(X, full_matrices=True):
-    if X.ndim == 2 or not use_scipy:
-        return linalg.svd(X, full_matrices=full_matrices)
-
-    elif X.ndim == 3:
-        UsV_list = [linalg.svd(Xi, full_matrices=full_matrices) for Xi in X]
-        return map(np.stack, zip(*UsV_list))
-    else:
+    if X.ndim not in (2, 3):
         raise NotImplementedError()
+    try:
+        return np.linalg.svd(X, full_matrices=full_matrices)
+    except np.linalg.LinAlgError:
+        import scipy.linalg
+        if X.ndim == 2:
+            return scipy.linalg.svd(X, full_matrices=full_matrices,
+                                    lapack_driver="gesvd")
+        UsV_list = [
+            scipy.linalg.svd(Xi, full_matrices=full_matrices,
+                             lapack_driver="gesvd")
+            for Xi in X
+        ]
+        return tuple(map(np.stack, zip(*UsV_list)))

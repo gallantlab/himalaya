@@ -78,19 +78,14 @@ def solve_ridge_svd(X, Y, alpha=1., method="svd", fit_intercept=False,
     else:
         raise ValueError("Unknown method=%r." % (method, ))
 
-    inverse = eigenvalues[:, None] / (alpha[None] + eigenvalues[:, None] ** 2)
-
+    too_small_alpha = None
     # negative eigenvalues can emerge from incorrect kernels, or from float32
     if eigenvalues[0] < 0:
         if negative_eigenvalues == "nan":
-            if alpha < -eigenvalues[0] * 2:
-                return backend.ones_like(Y) * backend.asarray(
-                    backend.nan, dtype=Y.dtype)
-            else:
-                pass
+            too_small_alpha = alpha < -eigenvalues[0] * 2
 
         elif negative_eigenvalues == "zeros":
-            eigenvalues[eigenvalues < 0] = 0
+            eigenvalues = backend.clip(eigenvalues, 0, None)
 
         elif negative_eigenvalues == "error":
             raise RuntimeError(
@@ -101,6 +96,11 @@ def solve_ridge_svd(X, Y, alpha=1., method="svd", fit_intercept=False,
             raise ValueError("Unknown negative_eigenvalues=%r." %
                              (negative_eigenvalues, ))
 
+    inverse = eigenvalues[:, None] / (alpha[None] + eigenvalues[:, None] ** 2)
+    if too_small_alpha is not None and backend.any(too_small_alpha):
+        inverse[:, too_small_alpha] = backend.asarray_like(
+            backend.nan, inverse)
+
     n_samples, n_features = X.shape
     n_samples, n_targets = Y.shape
     weights = backend.zeros_like(X, shape=(n_features, n_targets),
@@ -108,17 +108,19 @@ def solve_ridge_svd(X, Y, alpha=1., method="svd", fit_intercept=False,
     if n_targets_batch is None:
         n_targets_batch = n_targets
 
+    if inverse.shape[1] == 1 and n_samples < n_targets:
+        resolution = backend.matmul(Vt.T, inverse * U.T)
+    else:
+        resolution = None
+
     for start in range(0, n_targets, n_targets_batch):
         batch = slice(start, start + n_targets_batch)
-
-        iUT = _batch_or_skip(inverse, batch, 1)[:, None, :] * U.T[:, :, None]
-        iUT = backend.transpose(iUT, (2, 0, 1))
-        # iUT.shape = (1 or n_targets_batch, n_samples, n_samples)
-
-        if Y.shape[0] < Y.shape[1]:
-            weights_batch = ((Vt.T @ iUT) @ Y.T[batch, :, None])[:, :, 0].T
+        if resolution is not None:
+            weights_batch = backend.matmul(resolution, Y[:, batch])
         else:
-            weights_batch = Vt.T @ (iUT @ Y.T[batch, :, None])[:, :, 0].T
+            Ut_Y = backend.matmul(U.T, Y[:, batch])
+            Ut_Y *= _batch_or_skip(inverse, batch, 1)
+            weights_batch = backend.matmul(Vt.T, Ut_Y)
         weights[:, batch] = backend.to_cpu(weights_batch)
 
     if fit_intercept:

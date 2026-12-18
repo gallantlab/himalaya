@@ -25,6 +25,22 @@ from ..scoring import r2_score
 from ..scoring import r2_score_split
 
 
+def _default_eigenvalues_solver_params(kernels, solver, solver_params):
+    """Return default eigenvalues solver kwargs for indefinite sigmoid kernels."""
+    # The sigmoid kernel is not positive semi-definite, so its negative
+    # eigenvalues are real and not float32 errors. Keep them to match the
+    # direct solution (K + alpha * I)^-1 @ Y unless overridden by the caller.
+    if solver != "eigenvalues":
+        return {}
+    if solver_params is not None and "negative_eigenvalues" in solver_params:
+        return {}
+    has_sigmoid = (
+        kernels == "sigmoid"
+        or (isinstance(kernels, (list, tuple)) and "sigmoid" in kernels)
+    )
+    return {"negative_eigenvalues": "ignore"} if has_sigmoid else {}
+
+
 class _BaseKernelRidge(ABC, MultiOutputMixin, RegressorMixin, BaseEstimator):
     """Base class for kernel ridge estimators"""
 
@@ -234,8 +250,11 @@ class KernelRidge(_BaseKernelRidge):
             self.solver_ = self.solver
 
         # ------------------ call the solver
+        extra_params = _default_eigenvalues_solver_params(
+            self.kernel, self.solver_, self.solver_params)
         tmp = self._call_solver(K=K, Y=y, alpha=self.alpha,
-                                fit_intercept=self.fit_intercept)
+                                fit_intercept=self.fit_intercept,
+                                **extra_params)
         if self.fit_intercept:
             self.dual_coef_, self.intercept_ = tmp
         else:
@@ -1024,8 +1043,12 @@ class WeightedKernelRidge(_BaseWeightedKernelRidge):
         docstring of the function: ``WeightedKernelRidge.ALL_KERNELS[kernel]``
 
     solver : str
-        Algorithm used during the fit, "conjugate_gradient", or
-        "gradient_descent".
+        Algorithm used during the fit, "eigenvalues", "conjugate_gradient",
+        or "gradient_descent". The "eigenvalues" solver groups targets with
+        proportional kernel weights ``exp(deltas)`` and solves each group
+        directly via Cholesky factorization or eigendecomposition, which is
+        much faster when many targets share kernel weight ratios (e.g. when
+        refitting from ``MultipleKernelRidgeCV(solver="random_search")``).
 
     solver_params : dict or None
         Additional parameters for the solver. See more details in the docstring
@@ -1151,25 +1174,34 @@ class WeightedKernelRidge(_BaseWeightedKernelRidge):
             sample_weight = backend.asarray(sample_weight)
             sw = backend.sqrt(sample_weight)[:, None]
             y = y * sw
-            Ks *= (sw @ sw.T)[None]
+            Ks = Ks * (sw @ sw.T)[None]
 
         n_kernels = Ks.shape[0]
         if isinstance(self.deltas, str) and self.deltas == "zeros":
             self.deltas_ = backend.zeros_like(Ks, shape=(n_kernels, 1))
         else:
-            self.deltas_ = check_array(self.deltas, ndim=[1, 2])
+            self.deltas_ = check_array(
+                self.deltas, ndim=[1, 2], force_all_finite=False)
+            if backend.any(
+                    backend.isnan(self.deltas_)
+                    | ((self.deltas_ > 0) & backend.isinf(self.deltas_))):
+                raise ValueError(
+                    "Input deltas contains NaN or positive infinity.")
             if self.deltas_.shape[0] != n_kernels:
                 raise ValueError("Inconsistent number of kernels.")
-            if (self.deltas.ndim == 2 and y.ndim == 2
+            if (self.deltas_.ndim == 2 and y.ndim == 2
                     and self.deltas_.shape[1] != y.shape[1]):
                 raise ValueError("Inconsistent number of targets.")
             if self.deltas_.ndim == 1:
                 self.deltas_ = self.deltas_[:, None]
 
         # ------------------ call the solver
+        extra_params = _default_eigenvalues_solver_params(
+            self.kernels, self.solver, self.solver_params)
         self.dual_coef_ = self._call_solver(Ks=Ks, Y=y, alpha=self.alpha,
                                             deltas=self.deltas_,
-                                            random_state=self.random_state)
+                                            random_state=self.random_state,
+                                            **extra_params)
 
         # Apply sample weight scaling to dual coefficients (sklearn compatibility)
         if sample_weight is not None:
