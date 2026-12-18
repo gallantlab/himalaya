@@ -5,6 +5,7 @@ from himalaya.backend import set_backend
 from himalaya.backend import get_backend
 from himalaya.backend import ALL_BACKENDS
 from himalaya.utils import to_numpy_float64
+from himalaya.utils import skip_torch_mps_precision_checks
 
 from himalaya.lasso import SparseGroupLassoCV
 
@@ -47,4 +48,7 @@ class SparseGroupLassoCV_(SparseGroupLassoCV):
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
 def test_check_estimator(estimator, check, backend):
     backend = set_backend(backend)
+    if skip_torch_mps_precision_checks(backend, estimator, check):
+        pytest.skip("torch_mps backend uses float32 precision which causes small "
+                    "numerical differences that exceed sklearn tolerance.")
     check(estimator)
