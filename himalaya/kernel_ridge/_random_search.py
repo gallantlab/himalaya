@@ -119,14 +119,15 @@ def _slice_y_fold(Y, row_idx, col_slice, device, backend):
     return backend.to_gpu(sub, device=device)
 
 
-def _try_factorize_alpha_operator(ev_sub, C, C_tilde_cache, tau, backend):
+def _try_factorize_alpha_operator(
+        ev_sub, C, C_tilde_cache, tau, backend, materialize_basis=True):
     """Compress (ev_sub[:, None, :] * C[None, :, :]) via machine-precision SVD.
 
     Because ev_sub[a, r] = 1 / (alpha_a + eig_r) (or s_r / (alpha_a + s_r^2))
     is a smooth Cauchy-type matrix, its row-equilibrated column-weighted form
     often has numerical rank k << n_alphas to full IEEE-754 machine precision.
-    Returns (L, M_basis, k) when factorization reduces wall-clock GEMM cost
-    after accounting for the skinny reconstruction GEMM, else None.
+    Returns (L, M_basis_or_Bw, k) when factorization reduces wall-clock GEMM
+    cost after accounting for the skinny reconstruction GEMM, else None.
     """
     ca, rank = ev_sub.shape
     if ca < 8 or rank < 32:
@@ -163,10 +164,13 @@ def _try_factorize_alpha_operator(ev_sub, C, C_tilde_cache, tau, backend):
         c_safe_dev[c_safe_dev == 0] = 1
         C_tilde_cache["C_tilde"] = C / c_safe_dev[None, :]
 
-    C_tilde = C_tilde_cache["C_tilde"]
-    n_samples_test = C.shape[0]
     L = backend.asarray_like(r_norms * (Uw[:, :k] * sw[:k]), C)
     Bw = backend.asarray_like(Vtw[:k, :], C)
+    if not materialize_basis:
+        return L, Bw, k
+
+    C_tilde = C_tilde_cache["C_tilde"]
+    n_samples_test = C.shape[0]
     M_basis = (Bw[:, None, :] * C_tilde[None, :, :]).reshape(
         k * n_samples_test, rank)
     return L, M_basis, k
@@ -516,21 +520,16 @@ def _score_cv_fold_cholesky(
     if ws is None:
         return False
 
-    dtype_str = _dtype_to_str(Ktrain.dtype)
-    eps = np.finfo(dtype_str).eps
-    s_K = float(backend.to_numpy(backend.norm(Ktrain)))
-    noise_floor = eps * s_K
-
     order = np.argsort(alphas_np)
     too_small_mask = None
-    if not ws["check_psd"](0.5 * alphas_np[order[0]] - noise_floor):
-        if not ws["check_psd"](0.5 * alphas_np[order[-1]] - noise_floor):
+    if not ws["check_psd"](0.5 * alphas_np[order[0]]):
+        if not ws["check_psd"](0.5 * alphas_np[order[-1]]):
             scores_fold[:, :] = -1e5
             return True
         lo, hi = 0, len(order) - 1
         while lo + 1 < hi:
             mid = (lo + hi) // 2
-            if ws["check_psd"](0.5 * alphas_np[order[mid]] - noise_floor):
+            if ws["check_psd"](0.5 * alphas_np[order[mid]]):
                 hi = mid
             else:
                 lo = mid
@@ -540,10 +539,13 @@ def _score_cv_fold_cholesky(
             too_small_mask, dtype=backend.bool, device=device)
         scores_fold[too_small_dev, :] = -1e5
 
+    dtype_str = _dtype_to_str(Ktrain.dtype)
+    eps = np.finfo(dtype_str).eps
+    s_K = float(backend.to_numpy(backend.norm(Ktrain)))
     n_alphas = len(alphas_np)
-    direct_specs = []
-    max_ca = 0
-    max_k = 0
+    n_samples_test = Ktest.shape[0]
+    on_gpu = backend.is_in_gpu(Ktest)
+
     for a_start in range(0, n_alphas, n_alphas_batch):
         a_stop = min(a_start + n_alphas_batch, n_alphas)
         a_slice = slice(a_start, a_stop)
@@ -566,21 +568,18 @@ def _score_cv_fold_cholesky(
             Ktrain, Ktest, a_sub_np, s_K, eps, ws, backend)
         if spec is None:
             return False
+        if a_stop >= n_alphas:
+            ws = None
         L_op, H_mat, ca, k_op = spec
-        if ca > max_ca:
-            max_ca = ca
-        if k_op > max_k:
-            max_k = k_op
-        direct_specs.append((L_op, H_mat, ca, k_op, out_idx))
-    del ws
-
-    _score_tiles_from_direct_operators(
-        direct_specs=direct_specs, n_samples_test=Ktest.shape[0],
-        max_ca=max_ca, max_k=max_k, Y=Y, train_y=train_y, test_y=test_y,
-        fit_intercept=fit_intercept, score_func=score_func,
-        scores_fold=scores_fold, n_targets_batch=n_targets_batch,
-        on_gpu=backend.is_in_gpu(Ktest), device=device, backend=backend,
-        Y_in_cpu=Y_in_cpu)
+        del spec
+        _score_tiles_from_direct_operators(
+            direct_specs=[(L_op, H_mat, ca, k_op, out_idx)],
+            n_samples_test=n_samples_test, max_ca=ca, max_k=k_op, Y=Y,
+            train_y=train_y, test_y=test_y, fit_intercept=fit_intercept,
+            score_func=score_func, scores_fold=scores_fold,
+            n_targets_batch=n_targets_batch, on_gpu=on_gpu, device=device,
+            backend=backend, Y_in_cpu=Y_in_cpu)
+        del L_op, H_mat
     return True
 
 
@@ -680,54 +679,83 @@ def _score_cv_fold_from_decomposition(
     C_tilde_cache = {}
     max_k = 0
 
-    if len(alpha_specs) == 1:
-        ev_sub0, ca0, out_idx0 = alpha_specs[0]
+    single_spec = len(alpha_specs) == 1
+    planned_specs = []
+    total_m_rows = 0
+    for ev_sub, ca, out_idx in alpha_specs:
         # On GPU, only pay the small host-device SVD transfer when total GEMM
         # work is large enough to amortize synchronization.
         worth_svd_check = (
             not on_gpu or
-            ca0 * n_samples_test * rank * n_targets >= 64_000_000)
-        single_factor = (
+            ca * n_samples_test * rank * n_targets >= 64_000_000)
+        factor = (
             _try_factorize_alpha_operator(
-                ev_sub0, C, C_tilde_cache, tau, backend)
+                ev_sub, C, C_tilde_cache, tau, backend,
+                materialize_basis=single_spec)
             if worth_svd_check else None)
-        if single_factor is not None:
-            single_M_2d = None
-            max_k = single_factor[2]
-            m_rows = max_k * n_samples_test
+        if factor is not None:
+            k_op = factor[2]
+            if k_op > max_k:
+                max_k = k_op
+            total_m_rows += k_op * n_samples_test
         else:
-            single_M_2d = (ev_sub0[:, None, :] * C[None, :, :]).reshape(
-                ca0 * n_samples_test, rank)
-            m_rows = ca0 * n_samples_test
+            total_m_rows += ca * n_samples_test
+        planned_specs.append((ev_sub, ca, out_idx, factor))
 
-        # When rank ~ n_samples_train and m_rows < n_targets, contracting
-        # H = M @ U.T once per fold eliminates the (rank, N_tr) @ (N_tr, T)
-        # eigenspace projection of Ytrain across all targets.
-        flops_ord1 = (rank * n_samples_train * n_targets
-                      + m_rows * rank * n_targets)
-        flops_ord2 = (m_rows * rank * n_samples_train
-                      + m_rows * n_samples_train * n_targets)
-        if flops_ord2 < 0.95 * flops_ord1:
-            if single_factor is not None:
-                L_op, M_basis, k_op = single_factor
-                H_mat = backend.matmul(M_basis, U.T)
+    # When rank ~ n_samples_train and total_m_rows < n_targets, contracting
+    # H = M @ U.T once per fold eliminates the (rank, N_tr) @ (N_tr, T)
+    # eigenspace projection of Ytrain across all targets.
+    flops_ord1 = (rank * n_samples_train * n_targets
+                  + total_m_rows * rank * n_targets)
+    flops_ord2 = (total_m_rows * rank * n_samples_train
+                  + total_m_rows * n_samples_train * n_targets)
+    if flops_ord2 < 0.95 * flops_ord1 and (single_spec or not Y_in_cpu):
+        C_tilde = C_tilde_cache.pop("C_tilde", None)
+        del C_tilde_cache
+        Ut = U.T
+        for idx in range(len(planned_specs)):
+            ev_sub, ca, out_idx, factor = planned_specs[idx]
+            planned_specs[idx] = None
+            if factor is not None:
+                L_op, basis_or_Bw, k_op = factor
+                del factor
+                if single_spec:
+                    M_basis = basis_or_Bw
+                else:
+                    M_basis = (
+                        basis_or_Bw[:, None, :] * C_tilde[None, :, :]
+                    ).reshape(k_op * n_samples_test, rank)
+                del basis_or_Bw
+                H_mat = backend.matmul(M_basis, Ut)
                 del M_basis
-                direct_specs = [(L_op, H_mat, ca0, k_op, out_idx0)]
+                spec = (L_op, H_mat, ca, k_op, out_idx)
+                batch_max_k = k_op
+                del L_op
             else:
-                H_mat = backend.matmul(single_M_2d, U.T)
-                direct_specs = [(None, H_mat, ca0, 0, out_idx0)]
-            del single_factor, single_M_2d, C_tilde_cache
+                M_2d = (ev_sub[:, None, :] * C[None, :, :]).reshape(
+                    ca * n_samples_test, rank)
+                H_mat = backend.matmul(M_2d, Ut)
+                del M_2d
+                spec = (None, H_mat, ca, 0, out_idx)
+                batch_max_k = 0
+            if idx + 1 == len(planned_specs):
+                C_tilde = None
             _score_tiles_from_direct_operators(
-                direct_specs=direct_specs, n_samples_test=n_samples_test,
-                max_ca=max_ca, max_k=max_k, Y=Y, train_y=train_y,
+                direct_specs=[spec], n_samples_test=n_samples_test,
+                max_ca=ca, max_k=batch_max_k, Y=Y, train_y=train_y,
                 test_y=test_y, fit_intercept=fit_intercept,
                 score_func=score_func, scores_fold=scores_fold,
                 n_targets_batch=n_targets_batch, on_gpu=on_gpu, device=device,
                 backend=backend, Y_in_cpu=Y_in_cpu)
-            return
-    else:
-        single_factor = None
-        single_M_2d = None
+            del spec, H_mat
+        return
+
+    single_M_2d = (
+        (planned_specs[0][0][:, None, :] * C[None, :, :]).reshape(
+            planned_specs[0][1] * n_samples_test, rank)
+        if single_spec and planned_specs[0][3] is None else None)
+    C_tilde = C_tilde_cache.pop("C_tilde", None)
+    del C_tilde_cache
 
     is_l2 = score_func is l2_neg_loss
     is_r2 = score_func is r2_score
@@ -756,9 +784,15 @@ def _score_cv_fold_from_decomposition(
         Ut_1 = Ut[:, :n1_tr]
         Ut_2 = Ut[:, n1_tr:]
 
-    def _predict_tile(ev_sub, ca, p_b, yh_b, w):
-        if single_factor is not None:
-            L_op, M_basis, k_op = single_factor
+    def _predict_tile(ev_sub, ca, factor, p_b, yh_b, w):
+        if factor is not None:
+            L_op, basis_or_Bw, k_op = factor
+            if single_spec:
+                M_basis = basis_or_Bw
+            else:
+                M_basis = (
+                    basis_or_Bw[:, None, :] * C_tilde[None, :, :]
+                ).reshape(k_op * n_samples_test, rank)
             basis_b = Basis_buf[:k_op * n_samples_test * w].reshape(
                 k_op * n_samples_test, w)
             backend.matmul(M_basis, p_b, out=basis_b)
@@ -811,17 +845,18 @@ def _score_cv_fold_from_decomposition(
                 safe_var = None
                 nonzero_var_mask = None
 
-            for ev_sub, ca, out_idx in alpha_specs:
+            for ev_sub, ca, out_idx, factor in planned_specs:
                 yh_b = Yhat_buf[:ca * n_samples_test * w].reshape(
                     ca * n_samples_test, w)
-                _predict_tile(ev_sub, ca, p_b, yh_b, w)
+                _predict_tile(ev_sub, ca, factor, p_b, yh_b, w)
                 scores_fold[out_idx, col_slice] = _evaluate_tile_scores(
                     Yt_test, yh_b, ca, n_samples_test, w, is_l2, is_r2,
                     safe_var, nonzero_var_mask, score_func,
-                    lambda: _predict_tile(ev_sub, ca, p_b, yh_b, w), backend)
+                    lambda ev_s=ev_sub, c_a=ca, fac=factor: _predict_tile(
+                        ev_s, c_a, fac, p_b, yh_b, w),
+                    backend)
 
         del Ytrain, Ytest
-
 
 
 def solve_multiple_kernel_ridge_random_search(
