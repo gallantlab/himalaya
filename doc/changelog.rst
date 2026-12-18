@@ -14,6 +14,29 @@ Development Version
   :class:`~himalaya.kernel_ridge.WeightedKernelRidge`, and validate ``deltas``
   against ``NaN`` and ``+inf`` values.
 
+Version 0.4.13
+--------------
+(*December 2026*)
+
+- DOC switch ``README.rst`` to ``README.md`` for PyPI formatting.
+
+Version 0.4.12
+--------------
+(*December 2026*)
+
+- FIX handle post-cast dtype, large alpha delta underflow, and kernel ridge
+  parity.
+- FIX underflow of small feature-space weights in
+  :class:`~himalaya.ridge.GroupRidgeCV`.
+- FIX :func:`~himalaya.scoring.r2_score_split_svd` for cancelling predictions.
+- FIX ``cupy.is_in_gpu`` for newer NumPy versions and scikit-learn
+  ``sample_weight`` checks for ``cupy``.
+- MNT migrate packaging to ``pyproject.toml`` with ``setuptools-scm``
+  versioning, drop support for Python < 3.10, and add Python 3.13 and 3.14
+  support.
+- MNT update CI workflows and PyPI trusted publishing release process, and
+  trigger documentation deployment on tag pushes.
+
 Version 0.4.11
 --------------
 (*March 2026*)
