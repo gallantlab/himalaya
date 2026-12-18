@@ -1235,11 +1235,12 @@ def test_solve_weighted_kernel_ridge_eigenvalues_cost_model_dispatch(
     assert ratio >= 4.0
     assert_array_almost_equal(w_auto_cal, w_eigh_cal, decimal=dec3)
 
-    # 2. Force cached ratio=4.0: verify k_g=2 -> Cholesky and k_g=6 -> eigh,
+    # 2. Force cached ratio=6.0: verify k_g=2 -> Cholesky and k_g=8 -> eigh,
     # and n_groups > n_kernels runs check_psd only on the 2 base kernels.
-    _solvers._EIGH_CHOLESKY_RATIO_CACHE[cache_key] = 4.0
+    # (torch_cuda/cupy have min_chol_shifts=6, so use k_g=8 > 6 for eigh.)
+    _solvers._EIGH_CHOLESKY_RATIO_CACHE[cache_key] = 6.0
     g0 = np.array([[0.0, 0.0], [-1.0, -1.0]]) + np.array([[0.0, 0.5]])
-    g1 = np.array([[-1.0] * 6, [0.0] * 6]) + np.linspace(-1.0, 1.0, 6)[None, :]
+    g1 = np.array([[-1.0] * 8, [0.0] * 8]) + np.linspace(-1.0, 1.0, 8)[None, :]
     g2 = np.array([[0.0], [0.0]])
     g3 = np.array([[0.0], [-2.0]])
     g4 = np.array([[-2.0], [0.0]])
