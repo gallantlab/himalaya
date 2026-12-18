@@ -4,6 +4,15 @@ Changelog
 Development Version
 -------------------
 
+- ENH add :func:`~himalaya.kernel_ridge.solve_weighted_kernel_ridge_eigenvalues`
+  solver (``solver="eigenvalues"`` in
+  :class:`~himalaya.kernel_ridge.WeightedKernelRidge`), grouping targets with
+  proportional kernel weights ``exp(deltas)`` and solving each group directly
+  via Cholesky factorization or eigendecomposition.
+- FIX avoid mutating caller-owned precomputed kernels in-place when
+  ``sample_weight`` is passed to
+  :class:`~himalaya.kernel_ridge.WeightedKernelRidge`, and validate ``deltas``
+  against ``NaN`` and ``+inf`` values.
 - ENH speed up and reduce memory usage of random search and cross-validation
   solvers in :class:`~himalaya.kernel_ridge.MultipleKernelRidgeCV`,
   :class:`~himalaya.kernel_ridge.KernelRidgeCV`,
