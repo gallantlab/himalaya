@@ -838,15 +838,22 @@ def test_cholesky_cv_small_alphas_match_eigh_without_frobenius_floor(backend):
 
     # (b) Centered near-identity kernel (fit_intercept=True) where centered
     # ||Ktrain||_F is large and 2 * eps * ||Ktrain||_F > all alphas_b.
-    Z = rng.randn(n_samples, 10)
-    K_eye_np = 200.0 * np.eye(n_samples) + Z @ Z.T
+    n_samples_b = 300
+    Z = rng.randn(n_samples_b, 10)
+    K_eye_np = 200.0 * np.eye(n_samples_b) + 0.5 * (Z @ Z.T)
+    K1_b_np = 100.0 * np.eye(n_samples_b)
     Ks_b = backend.stack([
         backend.asarray(K_eye_np, dtype=backend.float32),
-        backend.asarray(K1_np, dtype=backend.float32),
+        backend.asarray(K1_b_np, dtype=backend.float32),
     ])
     Y_b = backend.asarray(
         Z @ rng.randn(10, 3) + 1.5, dtype=backend.float32)
-    alphas_b = backend.asarray([1e-4], dtype=backend.float32)
+    alphas_b = backend.asarray([4e-4], dtype=backend.float32)
+    K_eye_tr = K_eye_np[:200, :200].copy()
+    K_eye_tr -= K_eye_tr.mean(0, keepdims=True)
+    K_eye_tr -= K_eye_tr.mean(1, keepdims=True)
+    assert (4e-4 < 2.0 * np.finfo(np.float32).eps
+            * np.linalg.norm(K_eye_tr.astype(np.float32)))
 
     res_b_chol = solve_multiple_kernel_ridge_random_search(
         Ks_b, Y_b, n_iter=gammas_a, alphas=alphas_b, cv=3,
