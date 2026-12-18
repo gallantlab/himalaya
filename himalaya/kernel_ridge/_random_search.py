@@ -6,13 +6,70 @@ from functools import partial
 import numpy as np
 
 from ..backend import get_backend
-from ..backend._utils import _dtype_to_str
+from ..backend._utils import _array_itemsize, _dtype_to_str
 from ..progress_bar import bar
 from ..scoring import l2_neg_loss, r2_score
 from ..validation import check_random_state
 from ..validation import check_cv
 from ._solvers import _helper_intercept
 from ._kernels import KernelCenterer
+
+# Working-memory budgets (in bytes) for tiled CV scoring, Order-2 operators,
+# and default GPU refit batches. Sizing in bytes keeps cache/VRAM footprints
+# consistent across float32 and float64.
+_GPU_TILE_WORK_BYTES = 128 * 1024 ** 2      # 128 MiB scratch tile buffer
+_CPU_TILE_WORK_BYTES = 32 * 1024 ** 2       # 32 MiB (~L3 cache) tile buffer
+_MIN_TARGET_TILE_WIDTH = 256                # keep tile GEMMs in BLAS-3 regime
+_GPU_MAX_OPERATOR_BYTES = 512 * 1024 ** 2   # 512 MiB cap for Order-2 H_mat
+_CPU_MAX_OPERATOR_BYTES = 256 * 1024 ** 2   # 256 MiB cap for Order-2 H_mat
+_GPU_REFIT_WORK_BYTES = 256 * 1024 ** 2     # 256 MiB default GPU refit budget
+_GPU_REFIT_MAX_TARGETS = 8192               # upper cap on default GPU refit
+
+# Contraction & Cauchy-SVD operator compression cost-model parameters.
+_CAUCHY_SVD_MIN_ALPHAS = 8
+_CAUCHY_SVD_MIN_RANK = 32
+_CAUCHY_SVD_SKINNY_GEMM_WEIGHT = 2
+_CAUCHY_SVD_COST_RATIO = 0.85
+_GPU_SVD_SYNC_MIN_MACS = 64_000_000
+_ORDER2_FLOP_RATIO = 0.95
+
+# Auto-dispatch crossover thresholds (only for diagonalize_method="auto").
+_AUTO_CHOLESKY_MIN_SAMPLES = 128
+_AUTO_CHOLESKY_CUDA_MAX_SOLVES = 64
+_AUTO_CHOLESKY_REFIT_MAX_CUDA = 32
+_AUTO_CHOLESKY_REFIT_MAX_NUMPY = 6
+_AUTO_CHOLESKY_REFIT_MAX_TORCH = 3
+
+# Numerical tolerances (scaled from working-precision IEEE-754 machine eps).
+_NEUMANN_THRESHOLD_FACTOR = 2.0
+_PSD_ROUNDOFF_EPS_FACTOR = 64.0
+_REFIT_CLIP_RTOL_FACTOR = 10.0
+_REFIT_CLIP_RTOL_EXP = 0.75
+_UNDERREGULARIZED_SCORE = -1e5
+
+
+def _compute_target_tile_size(
+        n_targets, n_targets_batch, rows_per_target, itemsize, on_gpu):
+    """Compute cache/VRAM-bounded target tile width."""
+    itemsize = max(1, int(itemsize))
+    rows = max(1, int(rows_per_target))
+    work_bytes = _GPU_TILE_WORK_BYTES if on_gpu else _CPU_TILE_WORK_BYTES
+    max_op_bytes = (
+        _GPU_MAX_OPERATOR_BYTES if on_gpu else _CPU_MAX_OPERATOR_BYTES)
+    target_elems = work_bytes // itemsize
+    hard_max_width = max(1, (max_op_bytes // itemsize) // rows)
+    min_width = min(_MIN_TARGET_TILE_WIDTH, hard_max_width)
+    max_batch_targets = min(n_targets, n_targets_batch)
+    return min(max_batch_targets, max(min_width, target_elems // rows))
+
+
+def _default_gpu_refit_batch(n_targets_batch, max_dim, itemsize):
+    """Bound default GPU refit batch width by both bytes and column cap."""
+    by_bytes = max(
+        1,
+        _GPU_REFIT_WORK_BYTES // max(1, int(max_dim) * max(1, int(itemsize))),
+    )
+    return min(n_targets_batch, _GPU_REFIT_MAX_TARGETS, by_bytes)
 
 
 def _index_to_slices(indices):
@@ -130,7 +187,7 @@ def _try_factorize_alpha_operator(
     cost after accounting for the skinny reconstruction GEMM, else None.
     """
     ca, rank = ev_sub.shape
-    if ca < 8 or rank < 32:
+    if ca < _CAUCHY_SVD_MIN_ALPHAS or rank < _CAUCHY_SVD_MIN_RANK:
         return None
 
     if "c_norms" not in C_tilde_cache:
@@ -156,7 +213,8 @@ def _try_factorize_alpha_operator(
     k = int((sw > tau * sw[0]).sum())
     # Account for lower arithmetic intensity of the (ca, k) @ (k, N_te * w)
     # reconstruction GEMM relative to the compute-bound rank-R GEMM.
-    if k == 0 or k * (rank + 2 * ca) >= 0.85 * ca * rank:
+    skinny_cost = k * (rank + _CAUCHY_SVD_SKINNY_GEMM_WEIGHT * ca)
+    if k == 0 or skinny_cost >= _CAUCHY_SVD_COST_RATIO * ca * rank:
         return None
 
     if "C_tilde" not in C_tilde_cache:
@@ -212,12 +270,10 @@ def _score_tiles_from_direct_operators(
     ref = direct_specs[0][1]
     is_l2 = score_func is l2_neg_loss
     is_r2 = score_func is r2_score
-    target_elems = 33_554_432 if on_gpu else 8_388_608
-    max_batch_targets = min(n_targets, n_targets_batch)
-    tile_size = min(
-        max_batch_targets,
-        max(256, target_elems // max(1, max_ca * n_samples_test)),
-    )
+    tile_size = _compute_target_tile_size(
+        n_targets=n_targets, n_targets_batch=n_targets_batch,
+        rows_per_target=max_ca * n_samples_test,
+        itemsize=_array_itemsize(ref), on_gpu=on_gpu)
 
     use_two_slice_zero_copy = (
         isinstance(train_y, tuple) and not fit_intercept and not Y_in_cpu)
@@ -472,8 +528,10 @@ def _build_cholesky_operator_spec(Ktrain, Ktest, a_sub_np, s_K, eps, ws,
     """Build direct (L_op, H_mat, ca, k_op) operator via Cholesky + Neumann."""
     ca = len(a_sub_np)
     n_te, n_tr = Ktest.shape
-    neumann_thresh = 2.0 * s_K / np.sqrt(eps) if s_K > 0 else 0.0
-    zero_order_thresh = 2.0 * s_K / eps if s_K > 0 else 0.0
+    neumann_thresh = (
+        _NEUMANN_THRESHOLD_FACTOR * s_K / np.sqrt(eps) if s_K > 0 else 0.0)
+    zero_order_thresh = (
+        _NEUMANN_THRESHOLD_FACTOR * s_K / eps if s_K > 0 else 0.0)
 
     chol_idx = np.flatnonzero(a_sub_np < neumann_thresh)
     neu_idx = np.flatnonzero(a_sub_np >= neumann_thresh)
@@ -487,7 +545,7 @@ def _build_cholesky_operator_spec(Ktrain, Ktest, a_sub_np, s_K, eps, ws,
         if not ws["solve_right_batch"](
                 Ktest, a_sub_np[chol_idx], H_3d[:len(chol_idx)]):
             return None
-        a0_neu = a_sub_np[neu_idx[0]]
+        a0_neu = float(np.min(a_sub_np[neu_idx]))
         inv_a0 = float(1.0 / a0_neu)
         Kte_scaled = Ktest * inv_a0
         H_3d[len(chol_idx)] = Kte_scaled
@@ -505,6 +563,31 @@ def _build_cholesky_operator_spec(Ktrain, Ktest, a_sub_np, s_K, eps, ws,
         L_op = backend.asarray_like(L_np, Ktest)
         return L_op, H_3d.reshape(k_tot * n_te, n_tr), ca, k_tot
 
+    if len(neu_idx) > 0:
+        H_3d = backend.zeros_like(Ktest, shape=(ca, n_te, n_tr))
+        if len(chol_idx) > 0:
+            H_chol = backend.zeros_like(
+                Ktest, shape=(len(chol_idx), n_te, n_tr))
+            if not ws["solve_right_batch"](
+                    Ktest, a_sub_np[chol_idx], H_chol):
+                return None
+            for j, idx in enumerate(chol_idx):
+                H_3d[idx] = H_chol[j]
+            del H_chol
+        a0_neu = float(np.min(a_sub_np[neu_idx]))
+        inv_a0 = float(1.0 / a0_neu)
+        Kte_Train = (
+            backend.matmul(Ktest * inv_a0, Ktrain * inv_a0)
+            if need_second else None)
+        for idx in neu_idx:
+            alpha_val = float(a_sub_np[idx])
+            H_neu = Ktest * float(1.0 / alpha_val)
+            if alpha_val < zero_order_thresh:
+                r = float(a0_neu / alpha_val)
+                H_neu = H_neu - Kte_Train * (r * r)
+            H_3d[idx] = H_neu
+        return None, H_3d.reshape(ca * n_te, n_tr), ca, 0
+
     H_3d = backend.zeros_like(Ktest, shape=(ca, n_te, n_tr))
     if not ws["solve_right_batch"](Ktest, a_sub_np, H_3d):
         return None
@@ -514,7 +597,7 @@ def _build_cholesky_operator_spec(Ktrain, Ktest, a_sub_np, s_K, eps, ws,
 def _score_cv_fold_cholesky(
         Ktrain, Ktest, alphas, alphas_np, Y, train_y, test_y, fit_intercept,
         score_func, scores_fold, n_targets_batch, n_alphas_batch, device,
-        backend, Y_in_cpu=False):
+        backend, Y_in_cpu=False, s_K=None):
     """Score a CV fold via Cholesky + exact Neumann basis without eigh."""
     ws = _make_cholesky_workspace(Ktrain, backend)
     if ws is None:
@@ -524,7 +607,7 @@ def _score_cv_fold_cholesky(
     too_small_mask = None
     if not ws["check_psd"](0.5 * alphas_np[order[0]]):
         if not ws["check_psd"](0.5 * alphas_np[order[-1]]):
-            scores_fold[:, :] = -1e5
+            scores_fold[:, :] = _UNDERREGULARIZED_SCORE
             return True
         lo, hi = 0, len(order) - 1
         while lo + 1 < hi:
@@ -537,11 +620,12 @@ def _score_cv_fold_cholesky(
         too_small_mask[order[:hi]] = True
         too_small_dev = backend.asarray(
             too_small_mask, dtype=backend.bool, device=device)
-        scores_fold[too_small_dev, :] = -1e5
+        scores_fold[too_small_dev, :] = _UNDERREGULARIZED_SCORE
 
     dtype_str = _dtype_to_str(Ktrain.dtype)
     eps = np.finfo(dtype_str).eps
-    s_K = float(backend.to_numpy(backend.norm(Ktrain)))
+    if s_K is None:
+        s_K = float(backend.to_numpy(backend.norm(Ktrain)))
     n_alphas = len(alphas_np)
     n_samples_test = Ktest.shape[0]
     on_gpu = backend.is_in_gpu(Ktest)
@@ -594,15 +678,19 @@ def _try_refit_weights_cholesky(
         return None
 
     dtype_str = _dtype_to_str(K.dtype)
+    finfo = np.finfo(dtype_str)
+    eps = float(finfo.eps)
+    tiny = float(finfo.tiny)
     mean_diag = float(np.mean(np.abs(
         np.asarray(backend.to_numpy(backend.diagonal_view(K)),
                    dtype=np.float64))))
-    jitter = max(1e-6 * mean_diag, float(np.finfo(dtype_str).tiny))
-    if mean_diag > 0 and unique_alphas[0] < 100.0 * jitter:
-        return None
+    max_psd_roundoff = max(_PSD_ROUNDOFF_EPS_FACTOR * eps * mean_diag, tiny)
+    clip_rtol = _REFIT_CLIP_RTOL_FACTOR * (eps ** _REFIT_CLIP_RTOL_EXP)
+    allowed_neg = max(
+        tiny, min(max_psd_roundoff, clip_rtol * unique_alphas[0]))
 
     ws = _make_cholesky_workspace(K, backend)
-    if ws is None or not ws["check_psd"](jitter):
+    if ws is None or not ws["check_psd"](allowed_neg):
         return None
 
     n_samples = K.shape[0]
@@ -645,7 +733,7 @@ def _score_cv_fold_from_decomposition(
     n_targets = Y.shape[1]
 
     if too_small_alphas is not None and backend.any(too_small_alphas):
-        scores_fold[too_small_alphas, :] = -1e5
+        scores_fold[too_small_alphas, :] = _UNDERREGULARIZED_SCORE
         if backend.all(too_small_alphas):
             return
 
@@ -674,20 +762,22 @@ def _score_cv_fold_from_decomposition(
         alpha_specs.append((ev_sub, ca, out_idx))
 
     dtype_str = _dtype_to_str(C.dtype)
-    tau = 1e-7 if dtype_str == "float32" else 2e-16
+    tau = float(np.finfo(dtype_str).eps)
     on_gpu = backend.is_in_gpu(C)
+    itemsize = _array_itemsize(C)
     C_tilde_cache = {}
     max_k = 0
 
     single_spec = len(alpha_specs) == 1
     planned_specs = []
     total_m_rows = 0
+    max_spec_m_rows = 0
     for ev_sub, ca, out_idx in alpha_specs:
         # On GPU, only pay the small host-device SVD transfer when total GEMM
         # work is large enough to amortize synchronization.
         worth_svd_check = (
             not on_gpu or
-            ca * n_samples_test * rank * n_targets >= 64_000_000)
+            ca * n_samples_test * rank * n_targets >= _GPU_SVD_SYNC_MIN_MACS)
         factor = (
             _try_factorize_alpha_operator(
                 ev_sub, C, C_tilde_cache, tau, backend,
@@ -697,9 +787,12 @@ def _score_cv_fold_from_decomposition(
             k_op = factor[2]
             if k_op > max_k:
                 max_k = k_op
-            total_m_rows += k_op * n_samples_test
+            spec_m_rows = k_op * n_samples_test
         else:
-            total_m_rows += ca * n_samples_test
+            spec_m_rows = ca * n_samples_test
+        if spec_m_rows > max_spec_m_rows:
+            max_spec_m_rows = spec_m_rows
+        total_m_rows += spec_m_rows
         planned_specs.append((ev_sub, ca, out_idx, factor))
 
     # When rank ~ n_samples_train and total_m_rows < n_targets, contracting
@@ -709,7 +802,12 @@ def _score_cv_fold_from_decomposition(
                   + total_m_rows * rank * n_targets)
     flops_ord2 = (total_m_rows * rank * n_samples_train
                   + total_m_rows * n_samples_train * n_targets)
-    if flops_ord2 < 0.95 * flops_ord1 and (single_spec or not Y_in_cpu):
+    max_op_bytes = (
+        _GPU_MAX_OPERATOR_BYTES if on_gpu else _CPU_MAX_OPERATOR_BYTES)
+    order2_fits_memory = (
+        max_spec_m_rows * n_samples_train * itemsize <= max_op_bytes)
+    if (flops_ord2 < _ORDER2_FLOP_RATIO * flops_ord1 and order2_fits_memory
+            and (single_spec or not Y_in_cpu)):
         C_tilde = C_tilde_cache.pop("C_tilde", None)
         del C_tilde_cache
         Ut = U.T
@@ -759,12 +857,10 @@ def _score_cv_fold_from_decomposition(
 
     is_l2 = score_func is l2_neg_loss
     is_r2 = score_func is r2_score
-    target_elems = 33_554_432 if on_gpu else 8_388_608
-    max_batch_targets = min(n_targets, n_targets_batch)
-    tile_size = min(
-        max_batch_targets,
-        max(256, target_elems // max(1, max_ca * n_samples_test)),
-    )
+    tile_size = _compute_target_tile_size(
+        n_targets=n_targets, n_targets_batch=n_targets_batch,
+        rows_per_target=max_ca * n_samples_test,
+        itemsize=itemsize, on_gpu=on_gpu)
 
     use_two_slice_zero_copy = (
         isinstance(train_y, tuple) and not fit_intercept and not Y_in_cpu)
@@ -865,7 +961,7 @@ def solve_multiple_kernel_ridge_random_search(
         Xs=None, local_alpha=True, jitter_alphas=False, random_state=None,
         n_targets_batch=None, n_targets_batch_refit=None, n_alphas_batch=None,
         progress_bar=True, Ks_in_cpu=False, conservative=False, Y_in_cpu=False,
-        diagonalize_method="eigh", return_alphas=False):
+        diagonalize_method="auto", return_alphas=False):
     """Solve multiple kernel ridge regression using random search.
 
     Parameters
@@ -911,7 +1007,8 @@ def solve_multiple_kernel_ridge_random_search(
         Used for memory reasons. If None, uses all n_targets at once.
     n_targets_batch_refit : int or None
         Size of the batch for over targets during refit.
-        Used for memory reasons. If None, uses all n_targets at once.
+        Used for memory reasons. If None, uses ``n_targets_batch`` on CPU and
+        a working-memory-bounded batch (up to 8192 targets) on GPU.
     n_alphas_batch : int or None
         Size of the batch for over alphas. Used for memory reasons.
         If None, uses all n_alphas at once.
@@ -926,8 +1023,12 @@ def solve_multiple_kernel_ridge_random_search(
         If False, take the best.
     Y_in_cpu : bool
         If True, keep the target values ``Y`` in CPU memory (slower).
-    diagonalize_method : str in {"eigh", "svd", "cholesky"}
-        Method used to diagonalize or factorize the kernel.
+    diagonalize_method : str in {"auto", "eigh", "svd", "cholesky"}
+        Method used to diagonalize or factorize the kernel. ``"auto"`` uses
+        Cholesky factorization (plus machine-precision Neumann expansion for
+        asymptotic alphas) when faster and numerically equivalent to
+        ``"eigh"``, and ``"eigh"`` otherwise; ``"eigh"``, ``"svd"``, and
+        ``"cholesky"`` explicitly select that factorization.
     return_alphas : bool
         If True, return the best alpha value for each target.
 
@@ -997,13 +1098,15 @@ def solve_multiple_kernel_ridge_random_search(
     if n_targets_batch is None:
         n_targets_batch = n_targets
     if n_targets_batch_refit is None:
-        n_targets_batch_refit = (
-            min(n_targets_batch, 8192)
-            if backend.is_in_gpu(gammas) else n_targets_batch)
+        if backend.is_in_gpu(gammas):
+            n_targets_batch_refit = _default_gpu_refit_batch(
+                n_targets_batch, n_samples, _array_itemsize(gammas))
+        else:
+            n_targets_batch_refit = n_targets_batch
     if n_alphas_batch is None:
         n_alphas_batch = len(alphas)
 
-    if diagonalize_method not in ("eigh", "svd", "cholesky"):
+    if diagonalize_method not in ("auto", "eigh", "svd", "cholesky"):
         raise ValueError("Unknown method=%r." % (diagonalize_method, ))
 
     cv = check_cv(cv, Y)
@@ -1094,13 +1197,30 @@ def solve_multiple_kernel_ridge_random_search(
                 Ktrain = centerer.fit_transform(Ktrain)
                 Ktest = centerer.transform(Ktest)
 
-            use_cholesky_cv = (
-                alphas_positive and (
-                    diagonalize_method == "cholesky"
-                    or (diagonalize_method == "eigh" and on_cuda_gpu
-                        and Ktrain.shape[0] >= 128 and len(alphas_np) <= 64)
-                )
-            )
+            s_K_fold = None
+            if not alphas_positive or diagonalize_method in ("eigh", "svd"):
+                use_cholesky_cv = False
+            elif diagonalize_method == "cholesky":
+                use_cholesky_cv = True
+            else:  # diagonalize_method == "auto"
+                if (on_cuda_gpu
+                        and Ktrain.shape[0] >= _AUTO_CHOLESKY_MIN_SAMPLES):
+                    if len(alphas_np) <= _AUTO_CHOLESKY_CUDA_MAX_SOLVES:
+                        use_cholesky_cv = True
+                    else:
+                        s_K_fold = float(
+                            backend.to_numpy(backend.norm(Ktrain)))
+                        neumann_thresh = (
+                            _NEUMANN_THRESHOLD_FACTOR * s_K_fold
+                            / np.sqrt(epsilon) if s_K_fold > 0 else 0.0
+                        )
+                        n_chol_solves = int(
+                            np.sum(alphas_np < neumann_thresh))
+                        use_cholesky_cv = (
+                            n_chol_solves <= _AUTO_CHOLESKY_CUDA_MAX_SOLVES)
+                else:
+                    use_cholesky_cv = False
+
             scored_with_cholesky = False
             if use_cholesky_cv:
                 scored_with_cholesky = _score_cv_fold_cholesky(
@@ -1109,16 +1229,16 @@ def solve_multiple_kernel_ridge_random_search(
                     fit_intercept=fit_intercept, score_func=score_func,
                     scores_fold=scores[jj], n_targets_batch=n_targets_batch,
                     n_alphas_batch=n_alphas_batch, device=device,
-                    backend=backend, Y_in_cpu=Y_in_cpu)
+                    backend=backend, Y_in_cpu=Y_in_cpu, s_K=s_K_fold)
 
             if not scored_with_cholesky:
-                if diagonalize_method in ("eigh", "cholesky"):
+                if diagonalize_method == "svd":
+                    U, eigenvalues, Vt = backend.svd(Ktrain)
+                    Vt_T = Vt.T
+                else:
                     eigenvalues, V = backend.eigh(Ktrain)
                     U = V
                     Vt_T = V
-                else:
-                    U, eigenvalues, Vt = backend.svd(Ktrain)
-                    Vt_T = Vt.T
 
                 C = backend.matmul(Ktest, Vt_T)
                 ev_weighting = 1.0 / (alphas[:, None] + eigenvalues[None, :])
@@ -1175,14 +1295,17 @@ def solve_multiple_kernel_ridge_random_search(
                     for s, e in zip(feat_bounds[:-1], feat_bounds[1:])
                 ]
 
-            if diagonalize_method == "svd":
+            if diagonalize_method in ("eigh", "svd"):
                 max_chol_refit = 0
             elif diagonalize_method == "cholesky":
                 max_chol_refit = max(1, len(alphas))
-            elif on_cuda_gpu:
-                max_chol_refit = 32
-            elif n_samples >= 128:
-                max_chol_refit = 6 if backend.name == "numpy" else 3
+            elif n_samples >= _AUTO_CHOLESKY_MIN_SAMPLES:
+                if on_cuda_gpu:
+                    max_chol_refit = _AUTO_CHOLESKY_REFIT_MAX_CUDA
+                elif backend.name == "numpy":
+                    max_chol_refit = _AUTO_CHOLESKY_REFIT_MAX_NUMPY
+                else:
+                    max_chol_refit = _AUTO_CHOLESKY_REFIT_MAX_TORCH
             else:
                 max_chol_refit = 0
 
@@ -1206,13 +1329,13 @@ def solve_multiple_kernel_ridge_random_search(
                         Y_in_cpu=Y_in_cpu, device=device, backend=backend)
 
                 if dual_weights is None:
-                    if diagonalize_method in ("eigh", "cholesky"):
+                    if diagonalize_method == "svd":
+                        U, eigenvalues, Vt = backend.svd(K)
+                        Vt_T = Vt.T
+                    else:
                         eigenvalues, V = backend.eigh(K)
                         U = V
                         Vt_T = V
-                    else:
-                        U, eigenvalues, Vt = backend.svd(K)
-                        Vt_T = Vt.T
                     del K
 
                     if eigenvalues[0] < 0:
@@ -1236,6 +1359,12 @@ def solve_multiple_kernel_ridge_random_search(
                     del eigenvalues, U, Vt_T
                 else:
                     del K
+
+                if fit_intercept:
+                    # Enforce exact KKT stationarity (1^T w = 0) on the
+                    # centered kernel's constant nullspace so O(eps * ||K|| /
+                    # alpha) roundoff along 1 does not corrupt the intercept.
+                    dual_weights -= dual_weights.mean(0)
 
                 if return_weights == 'primal':
                     primal_weights = backend.zeros_like(
@@ -1393,7 +1522,7 @@ def solve_kernel_ridge_cv_eigenvalues(
         K, Y, alphas=1.0, score_func=l2_neg_loss, cv=5, fit_intercept=False,
         local_alpha=True, n_targets_batch=None, n_targets_batch_refit=None,
         n_alphas_batch=None, conservative=False, Y_in_cpu=False,
-        diagonalize_method="eigh"):
+        diagonalize_method="auto"):
     """Solve kernel ridge regression with a grid search over alphas.
 
     Parameters
@@ -1418,7 +1547,8 @@ def solve_kernel_ridge_cv_eigenvalues(
         Used for memory reasons. If None, uses all n_targets at once.
     n_targets_batch_refit : int or None
         Size of the batch for over targets during refit.
-        Used for memory reasons. If None, uses all n_targets at once.
+        Used for memory reasons. If None, uses ``n_targets_batch`` on CPU and
+        a working-memory-bounded batch (up to 8192 targets) on GPU.
     n_alphas_batch : int or None
         Size of the batch for over alphas. Used for memory reasons.
         If None, uses all n_alphas at once.
@@ -1428,8 +1558,12 @@ def solve_kernel_ridge_cv_eigenvalues(
         If False, take the best.
     Y_in_cpu : bool
         If True, keep the target values ``Y`` in CPU memory (slower).
-    diagonalize_method : str in {"eigh", "svd", "cholesky"}
-        Method used to diagonalize or factorize the kernel.
+    diagonalize_method : str in {"auto", "eigh", "svd", "cholesky"}
+        Method used to diagonalize or factorize the kernel. ``"auto"`` uses
+        Cholesky factorization (plus machine-precision Neumann expansion for
+        asymptotic alphas) when faster and numerically equivalent to
+        ``"eigh"``, and ``"eigh"`` otherwise; ``"eigh"``, ``"svd"``, and
+        ``"cholesky"`` explicitly select that factorization.
 
     Returns
     -------

@@ -92,7 +92,8 @@ def test_solve_multiple_kernel_ridge_random_search_return_weights(
         backend=backend, return_weights=return_weights)
 
 
-@pytest.mark.parametrize('diagonalize_method', ['eigh', 'svd', 'cholesky'])
+@pytest.mark.parametrize(
+    'diagonalize_method', ['auto', 'eigh', 'svd', 'cholesky'])
 @pytest.mark.parametrize('backend', ALL_BACKENDS)
 def test_solve_multiple_kernel_ridge_random_search_diagonalize_method(
         backend, diagonalize_method):
@@ -859,3 +860,321 @@ def test_cholesky_cv_small_alphas_match_eigh_without_frobenius_floor(backend):
         np.testing.assert_allclose(
             backend.to_numpy(res_b_chol[idx]),
             backend.to_numpy(res_b_eigh[idx]), rtol=1e-4, atol=1e-4)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_diagonalize_method_explicit_vs_auto_and_post_neumann_crossover(
+        backend, monkeypatch):
+    import himalaya.kernel_ridge._random_search as rs_mod
+
+    backend = set_backend(backend)
+    rng = np.random.RandomState(5)
+    n_samples = 160
+    X = rng.randn(n_samples, 40).astype(np.float32)
+    Ks = backend.stack([
+        backend.asarray(X @ X.T, dtype=backend.float32),
+        backend.asarray(
+            (X[:, :20] @ X[:, :20].T) + 0.5 * np.eye(n_samples),
+            dtype=backend.float32),
+    ])
+    Y = backend.asarray(
+        X[:, :4] @ rng.randn(4, 3) + 0.1 * rng.randn(n_samples, 3),
+        dtype=backend.float32)
+    gammas = backend.asarray([[1.0, 0.0], [0.5, 0.5]], dtype=backend.float32)
+    alphas_small = backend.asarray([0.1, 1.0], dtype=backend.float32)
+
+    orig_cv_chol = rs_mod._score_cv_fold_cholesky
+    orig_refit_chol = rs_mod._try_refit_weights_cholesky
+    calls = {"cv": 0, "refit": 0}
+
+    def _wrapped_cv_chol(*args, **kwargs):
+        calls["cv"] += 1
+        return orig_cv_chol(*args, **kwargs)
+
+    def _wrapped_refit_chol(*args, **kwargs):
+        calls["refit"] += 1
+        return orig_refit_chol(*args, **kwargs)
+
+    monkeypatch.setattr(rs_mod, "_score_cv_fold_cholesky", _wrapped_cv_chol)
+    monkeypatch.setattr(
+        rs_mod, "_try_refit_weights_cholesky", _wrapped_refit_chol)
+
+    for explicit in ("eigh", "svd"):
+        calls["cv"] = 0
+        calls["refit"] = 0
+        solve_multiple_kernel_ridge_random_search(
+            Ks, Y, n_iter=gammas, alphas=alphas_small, cv=5,
+            return_weights="dual", diagonalize_method=explicit,
+            progress_bar=False)
+        assert calls["cv"] == 0
+        assert calls["refit"] == 0
+
+    calls["refit"] = 0
+    solve_multiple_kernel_ridge_random_search(
+        Ks, Y, n_iter=gammas, alphas=alphas_small, cv=5,
+        return_weights="dual", diagonalize_method="auto",
+        progress_bar=False)
+    assert calls["refit"] > 0
+
+    if backend.name in ("torch", "torch_cuda", "cupy"):
+        with monkeypatch.context() as mp:
+            if backend.name == "torch":
+                mp.setattr(backend, "name", "torch_cuda")
+
+            for explicit in ("eigh", "svd"):
+                calls["cv"] = 0
+                calls["refit"] = 0
+                solve_multiple_kernel_ridge_random_search(
+                    Ks, Y, n_iter=gammas, alphas=alphas_small, cv=5,
+                    return_weights="dual", diagonalize_method=explicit,
+                    progress_bar=False)
+                assert calls["cv"] == 0
+                assert calls["refit"] == 0
+
+            # 80 total alphas > 64, but only 20 are below Neumann threshold
+            alphas_post_neu = backend.asarray(
+                np.concatenate([
+                    np.logspace(-1, 3, 20),
+                    np.logspace(10, 16, 60),
+                ]).astype(np.float32),
+                dtype=backend.float32)
+            calls["cv"] = 0
+            res_auto = solve_multiple_kernel_ridge_random_search(
+                Ks, Y, n_iter=gammas, alphas=alphas_post_neu, cv=5,
+                return_weights="dual", diagonalize_method="auto",
+                progress_bar=False)
+            assert calls["cv"] > 0
+
+            res_eigh = solve_multiple_kernel_ridge_random_search(
+                Ks, Y, n_iter=gammas, alphas=alphas_post_neu, cv=5,
+                return_weights="dual", diagonalize_method="eigh",
+                progress_bar=False)
+            for idx in (0, 1, 2):
+                np.testing.assert_allclose(
+                    backend.to_numpy(res_auto[idx]),
+                    backend.to_numpy(res_eigh[idx]), rtol=2e-4, atol=2e-4)
+
+            # 80 moderate alphas all below Neumann threshold -> stays on eigh
+            alphas_all_chol = backend.asarray(
+                np.logspace(-1, 3, 80).astype(np.float32),
+                dtype=backend.float32)
+            calls["cv"] = 0
+            solve_multiple_kernel_ridge_random_search(
+                Ks, Y, n_iter=gammas, alphas=alphas_all_chol, cv=5,
+                return_weights="dual", diagonalize_method="auto",
+                progress_bar=False)
+            assert calls["cv"] == 0
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_cholesky_refit_float64_precision_and_spd_small_alpha(
+        backend, monkeypatch):
+    import himalaya.kernel_ridge._random_search as rs_mod
+
+    if backend == "torch_mps":
+        pytest.skip("torch_mps does not support float64")
+    backend = set_backend(backend)
+    rng = np.random.RandomState(13)
+    n_samples = 130
+
+    orig_refit_chol = rs_mod._try_refit_weights_cholesky
+    refit_returns = []
+
+    def _recording_refit(*args, **kwargs):
+        out = orig_refit_chol(*args, **kwargs)
+        refit_returns.append(out is not None)
+        return out
+
+    monkeypatch.setattr(
+        rs_mod, "_try_refit_weights_cholesky", _recording_refit)
+
+    # 1) Mildly indefinite float64 kernel (-5e-7 mode): Cholesky refit must
+    # reject and fall back to eigh zero-clipping to preserve float64 precision.
+    Q, _ = np.linalg.qr(rng.randn(n_samples, n_samples))
+    eigs = np.linspace(0.5, 2.0, n_samples)
+    eigs[0] = -5e-7
+    K_mild = (Q * eigs) @ Q.T
+    Ks_mild = backend.asarray(K_mild[None], dtype=backend.float64)
+    Y_mild = backend.asarray(rng.randn(n_samples, 8), dtype=backend.float64)
+    gammas = backend.asarray([[1.0]], dtype=backend.float64)
+    alphas_mild = backend.asarray([1e-4, 2e-4], dtype=backend.float64)
+
+    res_eigh = solve_multiple_kernel_ridge_random_search(
+        Ks_mild, Y_mild, n_iter=gammas, alphas=alphas_mild, cv=3,
+        return_weights="dual", diagonalize_method="eigh", progress_bar=False)
+
+    for method in ("auto", "cholesky"):
+        refit_returns.clear()
+        res_m = solve_multiple_kernel_ridge_random_search(
+            Ks_mild, Y_mild, n_iter=gammas, alphas=alphas_mild, cv=3,
+            return_weights="dual", diagonalize_method=method,
+            progress_bar=False)
+        assert refit_returns == [False]
+        np.testing.assert_allclose(
+            backend.to_numpy(res_m[1]), backend.to_numpy(res_eigh[1]),
+            rtol=1e-11, atol=1e-11)
+
+    # Crossing max_chol_refit unique alphas remains invariant at float64 prec
+    alphas_many = backend.asarray(
+        np.logspace(-4, -2, 8), dtype=backend.float64)
+    res_many_auto = solve_multiple_kernel_ridge_random_search(
+        Ks_mild, Y_mild, n_iter=gammas, alphas=alphas_many, cv=3,
+        return_weights="dual", diagonalize_method="auto", progress_bar=False)
+    res_many_eigh = solve_multiple_kernel_ridge_random_search(
+        Ks_mild, Y_mild, n_iter=gammas, alphas=alphas_many, cv=3,
+        return_weights="dual", diagonalize_method="eigh", progress_bar=False)
+    np.testing.assert_allclose(
+        backend.to_numpy(res_many_auto[1]),
+        backend.to_numpy(res_many_eigh[1]), rtol=1e-11, atol=1e-11)
+
+    # 2) Strictly SPD float64 kernel with tiny alpha < 1e-4: Cholesky refit
+    # succeeds without needlessly rejecting small positive alphas.
+    Ks_spd = backend.asarray(np.eye(n_samples)[None], dtype=backend.float64)
+    Y_spd = backend.asarray(rng.randn(n_samples, 4), dtype=backend.float64)
+    alphas_tiny = backend.asarray([1e-6, 1e-5], dtype=backend.float64)
+
+    refit_returns.clear()
+    res_spd_auto = solve_multiple_kernel_ridge_random_search(
+        Ks_spd, Y_spd, n_iter=gammas, alphas=alphas_tiny, cv=3,
+        return_weights="dual", diagonalize_method="auto", progress_bar=False)
+    res_spd_eigh = solve_multiple_kernel_ridge_random_search(
+        Ks_spd, Y_spd, n_iter=gammas, alphas=alphas_tiny, cv=3,
+        return_weights="dual", diagonalize_method="eigh", progress_bar=False)
+    assert refit_returns == [True]
+    np.testing.assert_allclose(
+        backend.to_numpy(res_spd_auto[1]), backend.to_numpy(res_spd_eigh[1]),
+        rtol=1e-11, atol=1e-11)
+
+    # 3) Centered kernel with fit_intercept=True and small alpha in float32:
+    # KKT nullspace projection enforces 1^T w = 0 so Cholesky and eigh refit
+    # intercepts agree closely with float64 despite small-alpha conditioning.
+    rng_int = np.random.RandomState(2)
+    Z = rng_int.randn(n_samples, 10)
+    K_int = 200.0 * np.eye(n_samples) + Z @ Z.T
+    Y_int = Z @ rng_int.randn(10, 3) + 1.5
+    alphas_int = np.array([1e-4, 3e-4])
+
+    res_f64 = solve_multiple_kernel_ridge_random_search(
+        backend.asarray(K_int[None], dtype=backend.float64),
+        backend.asarray(Y_int, dtype=backend.float64),
+        n_iter=gammas,
+        alphas=backend.asarray(alphas_int, dtype=backend.float64),
+        cv=3, fit_intercept=True, return_weights="dual",
+        diagonalize_method="eigh", progress_bar=False)
+
+    Ks_int_f32 = backend.asarray(K_int[None], dtype=backend.float32)
+    Y_int_f32 = backend.asarray(Y_int, dtype=backend.float32)
+    gammas_f32 = backend.asarray([[1.0]], dtype=backend.float32)
+    alphas_int_f32 = backend.asarray(alphas_int, dtype=backend.float32)
+
+    refit_returns.clear()
+    res_f32_chol = solve_multiple_kernel_ridge_random_search(
+        Ks_int_f32, Y_int_f32, n_iter=gammas_f32, alphas=alphas_int_f32,
+        cv=3, fit_intercept=True, return_weights="dual",
+        diagonalize_method="cholesky", progress_bar=False)
+    assert refit_returns == [True]
+    res_f32_eigh = solve_multiple_kernel_ridge_random_search(
+        Ks_int_f32, Y_int_f32, n_iter=gammas_f32, alphas=alphas_int_f32,
+        cv=3, fit_intercept=True, return_weights="dual",
+        diagonalize_method="eigh", progress_bar=False)
+
+    assert np.allclose(
+        backend.to_numpy(res_f32_chol[1]).mean(0), 0.0, atol=1e-7)
+    assert np.allclose(
+        backend.to_numpy(res_f32_eigh[1]).mean(0), 0.0, atol=1e-7)
+    np.testing.assert_allclose(
+        backend.to_numpy(res_f32_chol[3]), backend.to_numpy(res_f64[3]),
+        rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(
+        backend.to_numpy(res_f32_eigh[3]), backend.to_numpy(res_f64[3]),
+        rtol=1e-5, atol=1e-5)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_cholesky_neumann_descending_and_unsorted_alphas_float32(backend):
+    backend = set_backend(backend)
+    rng = np.random.RandomState(23)
+    n_samples = 60
+    X = rng.randn(n_samples, 30).astype(np.float32)
+    Ks = backend.stack([
+        backend.asarray(X @ X.T, dtype=backend.float32),
+        backend.asarray(X[:, :15] @ X[:, :15].T, dtype=backend.float32),
+    ])
+    Y = backend.asarray(
+        X[:, :10] @ rng.randn(10, 6).astype(np.float32)
+        + 0.5 * rng.randn(n_samples, 6).astype(np.float32),
+        dtype=backend.float32)
+    gammas = backend.asarray([[0.7, 0.3], [0.2, 0.8]], dtype=backend.float32)
+
+    alphas_asc = backend.asarray(
+        [1.0, 10.0, 1e7, 1e12, 1e20, 1e27], dtype=backend.float32)
+    alphas_desc = backend.asarray(
+        [1e27, 1e20, 1e12, 1e7, 10.0, 1.0], dtype=backend.float32)
+    alphas_shuf = backend.asarray(
+        [1e12, 1.0, 1e27, 10.0, 1e20, 1e7], dtype=backend.float32)
+
+    res_eigh = solve_multiple_kernel_ridge_random_search(
+        Ks, Y, n_iter=gammas, alphas=alphas_asc, cv=3, return_weights="dual",
+        diagonalize_method="eigh", progress_bar=False)
+    res_asc = solve_multiple_kernel_ridge_random_search(
+        Ks, Y, n_iter=gammas, alphas=alphas_asc, cv=3, return_weights="dual",
+        diagonalize_method="cholesky", progress_bar=False)
+
+    for alphas_in in (alphas_desc, alphas_shuf):
+        for batch in (None, 2, 1):
+            res = solve_multiple_kernel_ridge_random_search(
+                Ks, Y, n_iter=gammas, alphas=alphas_in, cv=3,
+                return_weights="dual", n_alphas_batch=batch,
+                diagonalize_method="cholesky", progress_bar=False)
+            for idx in (0, 1, 2):
+                arr = backend.to_numpy(res[idx])
+                assert np.all(np.isfinite(arr))
+                np.testing.assert_allclose(
+                    arr, backend.to_numpy(res_asc[idx]), rtol=2e-4, atol=2e-4)
+                np.testing.assert_allclose(
+                    arr, backend.to_numpy(res_eigh[idx]), rtol=2e-4, atol=2e-4)
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+def test_order2_operator_memory_cap_falls_back_to_order1(
+        backend, monkeypatch):
+    import himalaya.kernel_ridge._random_search as rs_mod
+
+    backend = set_backend(backend)
+    rng = np.random.RandomState(17)
+    X = rng.randn(60, 55).astype(np.float32)
+    Ks = backend.stack([
+        backend.asarray(X @ X.T, dtype=backend.float32),
+        backend.asarray(X[:, :30] @ X[:, :30].T, dtype=backend.float32),
+    ])
+    Y = backend.asarray(rng.randn(60, 400), dtype=backend.float32)
+    gammas = backend.asarray([[0.7, 0.3], [0.2, 0.8]], dtype=backend.float32)
+    alphas = backend.asarray([0.5, 5.0, 50.0], dtype=backend.float32)
+
+    orig_direct = rs_mod._score_tiles_from_direct_operators
+    direct_calls = []
+
+    def _wrapped_direct(*args, **kwargs):
+        direct_calls.append(1)
+        return orig_direct(*args, **kwargs)
+
+    monkeypatch.setattr(
+        rs_mod, "_score_tiles_from_direct_operators", _wrapped_direct)
+
+    res_ord2 = solve_multiple_kernel_ridge_random_search(
+        Ks, Y, n_iter=gammas, alphas=alphas, cv=3, return_weights="dual",
+        diagonalize_method="eigh", progress_bar=False)
+    assert len(direct_calls) > 0
+
+    direct_calls.clear()
+    monkeypatch.setattr(rs_mod, "_CPU_MAX_OPERATOR_BYTES", 1024)
+    monkeypatch.setattr(rs_mod, "_GPU_MAX_OPERATOR_BYTES", 1024)
+    res_ord1 = solve_multiple_kernel_ridge_random_search(
+        Ks, Y, n_iter=gammas, alphas=alphas, cv=3, return_weights="dual",
+        diagonalize_method="eigh", progress_bar=False)
+    assert len(direct_calls) == 0
+
+    for idx in (0, 1, 2):
+        np.testing.assert_allclose(
+            backend.to_numpy(res_ord1[idx]),
+            backend.to_numpy(res_ord2[idx]), rtol=1e-5, atol=1e-5)

@@ -4,13 +4,14 @@ import numbers
 import numpy as np
 
 from ..backend import get_backend
-from ..backend._utils import _dtype_to_str
+from ..backend._utils import _array_itemsize, _dtype_to_str
 from ..progress_bar import bar
 from ..scoring import l2_neg_loss
 from ..validation import check_random_state
 from ..validation import check_cv
 from ..kernel_ridge import generate_dirichlet_samples
 from ..kernel_ridge._random_search import (
+    _default_gpu_refit_batch,
     _prepare_cv_splits,
     _score_cv_fold_from_decomposition,
     _select_best_alphas,
@@ -73,7 +74,8 @@ def solve_group_ridge_random_search(
         Used for memory reasons. If None, uses all n_targets at once.
     n_targets_batch_refit : int or None
         Size of the batch for over targets during refit.
-        Used for memory reasons. If None, uses all n_targets at once.
+        Used for memory reasons. If None, uses ``n_targets_batch`` on CPU and
+        a working-memory-bounded batch (up to 8192 targets) on GPU.
     n_alphas_batch : int or None
         Size of the batch for over alphas. Used for memory reasons.
         If None, uses all n_alphas at once.
@@ -175,9 +177,12 @@ def solve_group_ridge_random_search(
     if n_targets_batch is None:
         n_targets_batch = n_targets
     if n_targets_batch_refit is None:
-        n_targets_batch_refit = (
-            min(n_targets_batch, 8192)
-            if backend.is_in_gpu(gammas) else n_targets_batch)
+        if backend.is_in_gpu(gammas):
+            n_targets_batch_refit = _default_gpu_refit_batch(
+                n_targets_batch, max(n_samples, n_features),
+                _array_itemsize(X_raw))
+        else:
+            n_targets_batch_refit = n_targets_batch
     if n_alphas_batch is None:
         n_alphas_batch = len(alphas)
 
@@ -374,7 +379,8 @@ def solve_ridge_cv_svd(X, Y, alphas=1.0, fit_intercept=False,
         Used for memory reasons. If None, uses all n_targets at once.
     n_targets_batch_refit : int or None
         Size of the batch for over targets during refit.
-        Used for memory reasons. If None, uses all n_targets at once.
+        Used for memory reasons. If None, uses ``n_targets_batch`` on CPU and
+        a working-memory-bounded batch (up to 8192 targets) on GPU.
     n_alphas_batch : int or None
         Size of the batch for over alphas. Used for memory reasons.
         If None, uses all n_alphas at once.

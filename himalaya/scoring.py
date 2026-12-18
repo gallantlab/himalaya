@@ -1,22 +1,28 @@
 import warnings
 
 from .backend import get_backend
+from .backend._utils import _array_itemsize
+
+# Minimum slice size in bytes (~L2 cache) before looping over 3D CPU tensors
+# to avoid large temporary allocations in squared-error scoring.
+_CPU_3D_SLICE_BUFFER_MIN_BYTES = 256 * 1024
 
 
 def _squared_error_sum(backend, y_true, y_pred, axis):
     """Compute ((y_true - y_pred) ** 2).sum(axis) without large 3D temporaries."""
-    if (axis == 1 and y_pred.ndim == 3 and not backend.is_in_gpu(y_pred) and
-            y_pred.shape[0] > 1 and
-            y_pred.shape[1] * y_pred.shape[2] >= 65536):
+    if (axis == 1 and y_pred.ndim == 3 and not backend.is_in_gpu(y_pred)
+            and y_pred.shape[0] > 1):
         n_pred, n_samples, n_targets = y_pred.shape
-        error = backend.zeros_like(y_pred, shape=(n_pred, n_targets))
-        buf = backend.zeros_like(y_true, shape=(n_samples, n_targets))
-        for ii in range(n_pred):
-            buf[:] = y_pred[ii]
-            buf -= y_true
-            buf *= buf
-            error[ii] = buf.sum(0)
-        return error
+        if (n_samples * n_targets * _array_itemsize(y_pred)
+                >= _CPU_3D_SLICE_BUFFER_MIN_BYTES):
+            error = backend.zeros_like(y_pred, shape=(n_pred, n_targets))
+            buf = backend.zeros_like(y_true, shape=(n_samples, n_targets))
+            for ii in range(n_pred):
+                buf[:] = y_pred[ii]
+                buf -= y_true
+                buf *= buf
+                error[ii] = buf.sum(0)
+            return error
     return ((y_true - y_pred) ** 2).sum(axis)
 
 

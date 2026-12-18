@@ -100,6 +100,13 @@ def _dtype_to_str(dtype):
         raise NotImplementedError()
 
 
+def _array_itemsize(arr):
+    """Return bytes per element across NumPy, CuPy, and PyTorch 1.x/2.x."""
+    if hasattr(arr, "element_size"):
+        return int(arr.element_size())
+    return int(arr.itemsize)
+
+
 def force_cpu_backend(func):
     """Decorator to force the use of a CPU backend."""
 
