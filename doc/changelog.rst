@@ -13,6 +13,25 @@ Development Version
   ``sample_weight`` is passed to
   :class:`~himalaya.kernel_ridge.WeightedKernelRidge`, and validate ``deltas``
   against ``NaN`` and ``+inf`` values.
+- ENH speed up and reduce memory usage of random search and cross-validation
+  solvers in :class:`~himalaya.kernel_ridge.MultipleKernelRidgeCV`,
+  :class:`~himalaya.kernel_ridge.KernelRidgeCV`,
+  :class:`~himalaya.ridge.GroupRidgeCV`, :class:`~himalaya.ridge.RidgeCV`,
+  :class:`~himalaya.kernel_ridge.KernelRidge`, and
+  :class:`~himalaya.ridge.Ridge`, including deferred post-loop refitting,
+  auto-tiled cross-validation scoring, and single-threadpool ``numpy`` linear
+  algebra.
+- ENH add ``diagonalize_method="cholesky"`` and default to
+  ``diagonalize_method="auto"`` in
+  :func:`~himalaya.kernel_ridge.solve_multiple_kernel_ridge_random_search` and
+  :func:`~himalaya.kernel_ridge.solve_kernel_ridge_cv_eigenvalues`, using
+  Cholesky factorization and truncated Neumann expansions when faster and
+  numerically equivalent to eigendecomposition.
+- FIX apply ``negative_eigenvalues`` handling before inverting eigenvalues in
+  :func:`~himalaya.kernel_ridge.solve_kernel_ridge_eigenvalues` and
+  :func:`~himalaya.ridge.solve_ridge_svd`, add ``negative_eigenvalues="ignore"``,
+  and default to it for :class:`~himalaya.kernel_ridge.KernelRidge` with
+  ``kernel="sigmoid"`` and ``solver="eigenvalues"``.
 
 Version 0.4.13
 --------------
