@@ -174,6 +174,10 @@ def r2_score_split(y_true, y_pred, include_correlation=True):
             'the split r2 scores.', UserWarning)
 
     sst = (y_true ** 2).sum(0)
+    # a constant target has no variance to explain, its score is 0 as in
+    # r2_score
+    constant = sst == 0
+    sst[constant] = 1
 
     no_split = y_pred.ndim == 2
     if no_split:
@@ -191,6 +195,8 @@ def r2_score_split(y_true, y_pred, include_correlation=True):
         inter = y_true * y_pred[fsi]
         r2[fsi, :] = ((2 * inter - asst) / sst).sum(0)
         del inter, asst
+
+    r2[:, constant] = 0
 
     if no_split:
         r2 = r2[0]

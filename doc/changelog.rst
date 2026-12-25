@@ -32,6 +32,8 @@ Development Version
   :func:`~himalaya.ridge.solve_ridge_svd`, add ``negative_eigenvalues="ignore"``,
   and default to it for :class:`~himalaya.kernel_ridge.KernelRidge` with
   ``kernel="sigmoid"`` and ``solver="eigenvalues"``.
+- FIX :func:`~himalaya.scoring.r2_score_split` for constant targets, which
+  got ``nan`` or ``-inf`` scores instead of 0.
 
 Version 0.4.13
 --------------
