@@ -10,7 +10,7 @@ from ..backend import get_backend
 from ..backend._utils import _array_itemsize, _dtype_to_str
 from ..progress_bar import bar
 from ..scoring import l2_neg_loss, r2_score, r2_score_split
-from ..validation import check_cv, check_random_state
+from ..validation import check_random_state
 from ._random_search import (
     _CAUCHY_SVD_COST_RATIO,
     _CAUCHY_SVD_MIN_ALPHAS,
@@ -52,11 +52,10 @@ def _check_nested_cv_splits(cv, Y, groups=None):
     fold ``i``, its training set is ``{0, ..., n_samples - 1} \\ F_i``.
     """
     n_samples = Y.shape[0]
+    cv_obj = check_cv_sklearn(cv)
     if groups is not None:
-        cv_obj = check_cv_sklearn(cv)
         raw_splits = list(cv_obj.split(Y, Y, groups=groups))
     else:
-        cv_obj = check_cv(cv, Y)
         raw_splits = list(cv_obj.split(Y))
 
     n_splits = len(raw_splits)
@@ -242,7 +241,7 @@ def _batched_spd_or_sym_inv(A, backend_name):
             return torch.cholesky_inverse(L)
         return torch.linalg.inv(A)
 
-    if backend_name == "torch_mps":
+    if backend_name == "torch_mps":  # pragma: no cover
         import torch
         A_cpu = A.cpu()
         L, info = torch.linalg.cholesky_ex(A_cpu, check_errors=False)
@@ -256,7 +255,8 @@ def _batched_spd_or_sym_inv(A, backend_name):
         import cupy
         return cupy.linalg.inv(A)
 
-    raise NotImplementedError(f"Unsupported backend {backend_name!r}.")
+    raise NotImplementedError(
+        f"Unsupported backend {backend_name!r}.")  # pragma: no cover
 
 
 def _to_float64_work(arr, backend):
@@ -266,13 +266,14 @@ def _to_float64_work(arr, backend):
     if backend.name in ("torch", "torch_cuda"):
         import torch
         return arr.to(dtype=torch.float64)
-    if backend.name == "torch_mps":
+    if backend.name == "torch_mps":  # pragma: no cover
         import torch
         return arr.cpu().to(dtype=torch.float64)
     if backend.name == "cupy":  # pragma: no cover
         import cupy
         return arr.astype(cupy.float64, copy=False)
-    raise NotImplementedError(f"Unsupported backend {backend.name!r}.")
+    raise NotImplementedError(
+        f"Unsupported backend {backend.name!r}.")  # pragma: no cover
 
 
 def _work_matmul(A, B, backend_name, out=None):
@@ -287,7 +288,8 @@ def _work_matmul(A, B, backend_name, out=None):
     if backend_name == "cupy":  # pragma: no cover
         import cupy
         return cupy.matmul(A, B, out=out)
-    raise NotImplementedError(f"Unsupported backend {backend_name!r}.")
+    raise NotImplementedError(
+        f"Unsupported backend {backend_name!r}.")  # pragma: no cover
 
 
 def _ascontiguous_work(A, backend_name):
@@ -299,7 +301,7 @@ def _ascontiguous_work(A, backend_name):
     if backend_name == "cupy":  # pragma: no cover
         import cupy
         return cupy.ascontiguousarray(A)
-    return A
+    return A  # pragma: no cover
 
 
 def _empty_work_like(ref, shape, backend_name):
@@ -312,7 +314,8 @@ def _empty_work_like(ref, shape, backend_name):
     if backend_name == "cupy":  # pragma: no cover
         import cupy
         return cupy.empty(shape, dtype=ref.dtype)
-    raise NotImplementedError(f"Unsupported backend {backend_name!r}.")
+    raise NotImplementedError(
+        f"Unsupported backend {backend_name!r}.")  # pragma: no cover
 
 
 def _zeros_work_like(ref, shape, backend_name):
@@ -325,7 +328,8 @@ def _zeros_work_like(ref, shape, backend_name):
     if backend_name == "cupy":  # pragma: no cover
         import cupy
         return cupy.zeros(shape, dtype=ref.dtype)
-    raise NotImplementedError(f"Unsupported backend {backend_name!r}.")
+    raise NotImplementedError(
+        f"Unsupported backend {backend_name!r}.")  # pragma: no cover
 
 
 def _build_u_pad(U, layout, backend_name):
@@ -826,7 +830,7 @@ def solve_multiple_kernel_ridge_nested_cv(
     if n_targets_batch is None:
         n_targets_batch = n_targets
     if n_targets_batch_refit is None:
-        if backend.is_in_gpu(gammas):
+        if backend.is_in_gpu(gammas):  # pragma: no cover
             n_targets_batch_refit = _default_gpu_refit_batch(
                 n_targets_batch, n_samples, _array_itemsize(gammas))
         else:
@@ -1044,9 +1048,7 @@ def solve_multiple_kernel_ridge_nested_cv(
         U_64 = u1_64 = U_pad_64 = None
         if np.any(stab64_mask):
             U_64 = _to_float64_work(U, backend)
-            u1_64 = (
-                _to_float64_work(u1, backend) if fit_intercept else None
-            )
+            u1_64 = U_64.sum(0) if fit_intercept else None
             if layout["use_padded_batch"]:
                 U_pad_64 = _build_u_pad(U_64, layout, backend.name)
 
@@ -1241,7 +1243,8 @@ def solve_multiple_kernel_ridge_nested_cv(
                 cached_UtY_full = UtY_batch
 
             UtY_batch_64 = (
-                _to_float64_work(UtY_batch, backend)
+                _work_matmul(
+                    U_64.T, _to_float64_work(Y_batch, backend), backend.name)
                 if len(stab64_specs) > 0 else None
             )
 
@@ -1838,7 +1841,7 @@ def solve_multiple_kernel_ridge_nested_cv(
 def _to_numpy_scalar(val):
     if hasattr(val, "detach"):
         return val.detach().cpu().item()
-    if hasattr(val, "get"):
+    if hasattr(val, "get"):  # pragma: no cover
         return float(val.get())
     return float(np.asarray(val).item())
 
@@ -1981,7 +1984,8 @@ def _capture_joint_oof_for_candidate(
                         hasattr(U_64, "device") and U_64.device.type == "cpu")
                     f_64 = f_np if on_cpu_64 else f_dev
                     U_i_64 = U_64[f_64]
-                    UtY_u_64 = _to_float64_work(UtY_sub[:, rel_dev], backend)
+                    Y_u_64 = _to_float64_work(Y_sub[:, rel_dev], backend)
+                    UtY_u_64 = _work_matmul(U_64.T, Y_u_64, backend.name)
                     coeff = d_w[:, None] * UtY_u_64
                     if fit_intercept:
                         du1 = (d_w * u1_64)[:, None]
@@ -1997,7 +2001,6 @@ def _capture_joint_oof_for_candidate(
                     Yhat_i[:, rel_dev] = Yi_u - R_i
                     if fit_intercept:
                         m1_64 = outer_fold_m1[a_int]
-                        Y_u_64 = _to_float64_work(Y_sub[:, rel_dev], backend)
                         b0_64 = (
                             _work_matmul(m1_64[None, :], Y_u_64, backend.name)[0]
                             - _work_matmul(
@@ -2178,6 +2181,7 @@ def _compute_post_loop_outer_outputs(
                 unique_a, inv_a = np.unique(alphas_b_np, return_inverse=True)
                 has_zero_a = False
                 zero_rel_list = []
+                f64_w_list = []
 
                 for u_idx, alpha_f in enumerate(unique_a):
                     rel_np = np.flatnonzero(inv_a == u_idx)
@@ -2226,7 +2230,7 @@ def _compute_post_loop_outer_outputs(
                         if U_64 is None:
                             U_64 = _to_float64_work(U, backend)
                             if fit_intercept:
-                                u1_64 = _to_float64_work(u1, backend)
+                                u1_64 = U_64.sum(0)
                         d_vec = alpha_f / (alpha_f + ev_np)
                         if backend.name in ("torch", "torch_cuda",
                                             "torch_mps"):
@@ -2247,8 +2251,9 @@ def _compute_post_loop_outer_outputs(
                         U_i_64 = U_64[f_64]
                         M_ii_64 = _work_matmul(
                             U_i_64 * d_w, U_i_64.T, backend.name)
-                        UtY_u_64 = _to_float64_work(
-                            UtY_sub[:, rel_dev], backend)
+                        Y_u_64 = _to_float64_work(Y_sub[:, rel_dev], backend)
+                        UtY_u_64 = _work_matmul(
+                            U_64.T, Y_u_64, backend.name)
                         coeff64 = d_w[:, None] * UtY_u_64
                         if fit_intercept:
                             du1_64 = (d_w * u1_64)[:, None]
@@ -2276,8 +2281,6 @@ def _compute_post_loop_outer_outputs(
                         adj64 = UtY_u_64 - _work_matmul(
                             U_i_64.T, R_i_64, backend.name)
                         if fit_intercept:
-                            Y_u_64 = _to_float64_work(
-                                Y_sub[:, rel_dev], backend)
                             b0_64 = (
                                 _work_matmul(
                                     m1_64.T, Y_u_64, backend.name)[0]
@@ -2288,8 +2291,12 @@ def _compute_post_loop_outer_outputs(
                             b0_batch[rel_np] = backend.to_cpu(
                                 backend.asarray(b0_64, dtype=dtype))
                         Z_u_64 = d_w[:, None] * adj64
-                        Z_batch[:, rel_dev] = backend.asarray(
-                            Z_u_64, dtype=dtype, device=device)
+                        W_u_64 = _work_matmul(U_64, Z_u_64, backend.name)
+                        f64_w_list.append((
+                            rel_dev,
+                            backend.asarray(
+                                W_u_64, dtype=dtype, device=device),
+                        ))
                     else:
                         a_val_dev = backend.asarray_like(alpha_f, ev)
                         d_w = a_val_dev / (a_val_dev + ev)
@@ -2326,6 +2333,8 @@ def _compute_post_loop_outer_outputs(
                         Z_batch[:, rel_dev] = d_w[:, None] * adj
 
                 W_batch = backend.matmul(U, Z_batch)
+                for rel_dev, W_u_dev in f64_w_list:
+                    W_batch[:, rel_dev] = W_u_dev
                 if has_zero_a:
                     for rel_np, rel_dev in zero_rel_list:
                         Y_u_tr = Y_sub[tr_dev][:, rel_dev]
