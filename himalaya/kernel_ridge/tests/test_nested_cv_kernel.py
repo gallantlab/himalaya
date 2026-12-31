@@ -833,3 +833,420 @@ def test_nested_cv_pipeline_sample_weight_and_validation(backend):
     est_sw.set_params(solver_params=dict(n_iter=2, alphas=[0.5, 5.0]))
     est_sw.fit(Ks, Y)
     assert not hasattr(est_sw, "dual_coef_")
+
+
+@pytest.mark.parametrize("backend", ALL_BACKENDS)
+def test_solve_multiple_kernel_ridge_nested_cv_cauchy_svd_and_wide_tiles(
+        backend):
+    """Exercise Cauchy-SVD residual filter compression (rank >= 32, many
+    alphas) and wide target tiling (n_targets > 1024) with shuffled folds."""
+    backend = set_backend(backend)
+    dtype = "float32" if backend.name == "torch_mps" else "float64"
+    decimal = 3 if dtype == "float32" else 6
+
+    _, Ks, Y, gammas, runs = _make_run_dataset(
+        backend, n_runs=4, run_sizes=[30, 30, 30, 30], n_featuress=(20, 25),
+        n_targets=1050, n_gammas=2, dtype=dtype, seed=111,
+    )
+    rng = np.random.RandomState(112)
+    perm = rng.permutation(len(runs))
+    runs_shuf = runs[perm]
+    perm_dev = backend.to_gpu(perm, device=getattr(Ks, "device", None))
+    Ks = Ks[:, perm_dev][:, :, perm_dev]
+    Y = Y[perm_dev]
+    cv = PredefinedSplit(runs_shuf)
+    alphas = backend.asarray_like(backend.logspace(-1, 2, 36), Ks)
+
+    out = solve_multiple_kernel_ridge_nested_cv(
+        Ks=backend.to_cpu(Ks), Y=backend.to_cpu(Y), n_iter=gammas,
+        alphas=alphas, cv=cv, return_predictions=True, split=True,
+        Ks_in_cpu=True, Y_in_cpu=True, progress_bar=False,
+    )
+    ref = _reference_nested_mkr(
+        Ks=Ks, Y=Y, n_iter=gammas, alphas=alphas, cv=cv, split=True,
+    )
+    assert_array_almost_equal(out[0], ref["deltas"], decimal=decimal)
+    assert_array_almost_equal(out[1], ref["test_scores"], decimal=decimal)
+    assert_array_almost_equal(out[2], ref["cv_scores"], decimal=decimal)
+    assert_array_almost_equal(out[3], ref["predictions"], decimal=decimal)
+
+
+@pytest.mark.parametrize("backend", ALL_BACKENDS)
+def test_solve_multiple_kernel_ridge_nested_cv_unpadded_imbalanced_folds(
+        backend):
+    """Verify exact parity when fold sizes are too imbalanced for zero-padded
+    3D batching (use_padded_batch=False)."""
+    backend = set_backend(backend)
+    dtype = "float32" if backend.name == "torch_mps" else "float64"
+    decimal = 3 if dtype == "float32" else 6
+
+    # n_samples = 134, m_max = 110 -> 4 * 110 = 440 > max(268, 390) = 390.
+    _, Ks, Y, gammas, runs = _make_run_dataset(
+        backend, n_runs=4, run_sizes=[110, 8, 8, 8], n_featuress=(12, 14),
+        n_targets=5, n_gammas=2, demean_within_run=False, dtype=dtype,
+        seed=121,
+    )
+    Y = Y + 2.5
+    cv = PredefinedSplit(runs)
+    alphas = backend.asarray_like(backend.logspace(-1, 3, 5), Ks)
+
+    for method in ("eigh", "cholesky"):
+        for score_fn, cons in (
+            (l2_neg_loss, False),
+            (r2_score, True),
+            (correlation_score, False),
+        ):
+            out = solve_multiple_kernel_ridge_nested_cv(
+                Ks=Ks, Y=Y, n_iter=gammas, alphas=alphas, cv=cv,
+                fit_intercept=True, score_func=score_fn, conservative=cons,
+                diagonalize_method=method, return_predictions=True,
+                progress_bar=False,
+            )
+            ref = _reference_nested_mkr(
+                Ks=Ks, Y=Y, n_iter=gammas, alphas=alphas, cv=cv,
+                fit_intercept=True, score_func=score_fn, conservative=cons,
+            )
+            assert_array_almost_equal(
+                out[2], ref["cv_scores"], decimal=decimal)
+            assert_array_almost_equal(
+                out[1], ref["test_scores"], decimal=decimal)
+            assert_array_almost_equal(
+                out[3], ref["predictions"], decimal=decimal)
+
+    # Also test float32 ill-conditioned unpadded_f64 path with fit_intercept.
+    rng = np.random.RandomState(122)
+    scales = (800.0 * (np.arange(1, 41, dtype=np.float32) ** -1.3))
+    X32 = (rng.randn(134, 40).astype(np.float32)) * scales[None, :]
+    K32 = backend.asarray((X32 @ X32.T)[None], dtype=backend.float32)
+    Y32 = backend.asarray(
+        (X32[:, :4] + 2.0 + 0.1 * rng.randn(134, 4)).astype(np.float32),
+        dtype=backend.float32,
+    )
+    a32 = backend.asarray(
+        np.array([1e-4, 1.0, 1e2], dtype=np.float32), dtype=backend.float32)
+    g32 = backend.ones_like(K32, shape=(1, 1))
+    out32 = solve_multiple_kernel_ridge_nested_cv(
+        Ks=K32, Y=Y32, n_iter=g32, alphas=a32, cv=cv, fit_intercept=True,
+        return_predictions=True, progress_bar=False,
+    )
+    assert np.all(np.isfinite(backend.to_numpy(out32[1])))
+    assert np.all(np.isfinite(backend.to_numpy(out32[3])))
+
+
+@pytest.mark.parametrize("split_and_dual", [False, True])
+@pytest.mark.parametrize("backend", ALL_BACKENDS)
+def test_solve_multiple_kernel_ridge_nested_cv_float32_skewed_intercept(
+        backend, split_and_dual):
+    """Verify float32 small-alpha float64 promotion with fit_intercept=True
+    for both in-loop joint OOF capture and post-loop weights/split capture."""
+    backend = set_backend(backend)
+    rng = np.random.RandomState(131)
+    n_runs, m = 4, 20
+    n_samples = n_runs * m
+    p = 60
+    scales = 900.0 * (np.arange(1, p + 1, dtype=np.float64) ** -1.25)
+    X64_a = rng.randn(n_samples, p) * scales[None, :]
+    X64_b = rng.randn(n_samples, 15) * 2.0
+    Y64 = (
+        X64_a @ (rng.randn(p, 4) / p)
+        + X64_b @ (rng.randn(15, 4) / 15)
+        + 3.5
+        + 0.05 * rng.randn(n_samples, 4)
+    )
+    Ks64 = np.stack([X64_a @ X64_a.T, X64_b @ X64_b.T])
+    gammas64 = np.array([[0.8, 0.2], [0.3, 0.7]], dtype=np.float64)
+    alphas64 = np.array([1e-4, 1e-1, 10.0], dtype=np.float64)
+
+    set_backend("numpy")
+    ref64 = solve_multiple_kernel_ridge_nested_cv(
+        Ks=Ks64, Y=Y64, n_iter=gammas64, alphas=alphas64, cv=n_runs,
+        fit_intercept=True, return_predictions=True, split=split_and_dual,
+        return_weights="dual" if split_and_dual else None, progress_bar=False,
+    )
+
+    backend = set_backend(backend)
+    Ks32 = backend.asarray(Ks64.astype(np.float32), dtype=backend.float32)
+    Y32 = backend.asarray(Y64.astype(np.float32), dtype=backend.float32)
+    g32 = backend.asarray(gammas64.astype(np.float32), dtype=backend.float32)
+    a32 = backend.asarray(alphas64.astype(np.float32), dtype=backend.float32)
+
+    out32 = solve_multiple_kernel_ridge_nested_cv(
+        Ks=Ks32, Y=Y32, n_iter=g32, alphas=a32, cv=n_runs,
+        fit_intercept=True, return_predictions=True, split=split_and_dual,
+        return_weights="dual" if split_and_dual else None, progress_bar=False,
+    )
+    np.testing.assert_allclose(
+        backend.to_numpy(out32[2]), ref64[2], rtol=5e-2, atol=5e-3)
+    np.testing.assert_allclose(
+        backend.to_numpy(out32[1]), ref64[1], rtol=5e-2, atol=5e-3)
+    np.testing.assert_allclose(
+        backend.to_numpy(out32[3]), ref64[3], rtol=5e-2, atol=1e-1)
+
+
+@pytest.mark.parametrize("backend", ALL_BACKENDS)
+def test_nested_cv_cholesky_asymptotic_skip_fit_and_error_branches(
+        backend, monkeypatch):
+    """Cover Cholesky shuffled/indefinite fallbacks, asymptotic zero-order
+    scoring variants, all-underregularized alphas, HIMALAYA_SKIP_FIT, and
+    estimator/solver input validation branches."""
+    backend = set_backend(backend)
+    dtype = "float32" if backend.name == "torch_mps" else "float64"
+    decimal = 3 if dtype == "float32" else 6
+    np_dtype = np.float32 if dtype == "float32" else np.float64
+    b_dtype = backend.float32 if dtype == "float32" else backend.float64
+
+    # 1. Cholesky with fit_intercept=True on shuffled equal & unequal folds,
+    # plus indefinite sigmoid fallback to eigh.
+    _, Ks_eq, Y_eq, gammas_eq, runs_eq = _make_run_dataset(
+        backend, n_runs=4, run_sizes=[9, 9, 9, 9], demean_within_run=False,
+        dtype=dtype, seed=141,
+    )
+    rng = np.random.RandomState(142)
+    perm_eq = rng.permutation(len(runs_eq))
+    p_eq_d = backend.to_gpu(perm_eq, device=getattr(Ks_eq, "device", None))
+    Ks_eq_s = Ks_eq[:, p_eq_d][:, :, p_eq_d]
+    Y_eq_s = Y_eq[p_eq_d] + 3.0
+    cv_eq_s = PredefinedSplit(runs_eq[perm_eq])
+    alphas_c = backend.asarray_like(backend.logspace(-1, 2, 4), Ks_eq)
+
+    out_chol_eq = solve_multiple_kernel_ridge_nested_cv(
+        Ks=Ks_eq_s, Y=Y_eq_s, n_iter=gammas_eq, alphas=alphas_c, cv=cv_eq_s,
+        fit_intercept=True, diagonalize_method="cholesky",
+        return_predictions=True, progress_bar=False,
+    )
+    ref_chol_eq = _reference_nested_mkr(
+        Ks=Ks_eq_s, Y=Y_eq_s, n_iter=gammas_eq, alphas=alphas_c, cv=cv_eq_s,
+        fit_intercept=True,
+    )
+    assert_array_almost_equal(
+        out_chol_eq[3], ref_chol_eq["predictions"], decimal=decimal)
+
+    _, Ks_ue, Y_ue, gammas_ue, runs_ue = _make_run_dataset(
+        backend, n_runs=4, run_sizes=[7, 10, 8, 11], demean_within_run=False,
+        dtype=dtype, seed=143,
+    )
+    perm_ue = rng.permutation(len(runs_ue))
+    p_ue_d = backend.to_gpu(perm_ue, device=getattr(Ks_ue, "device", None))
+    Ks_ue_s = Ks_ue[:, p_ue_d][:, :, p_ue_d]
+    Y_ue_s = Y_ue[p_ue_d] + 1.5
+    cv_ue_s = PredefinedSplit(runs_ue[perm_ue])
+    out_chol_ue = solve_multiple_kernel_ridge_nested_cv(
+        Ks=Ks_ue_s, Y=Y_ue_s, n_iter=gammas_ue, alphas=alphas_c, cv=cv_ue_s,
+        fit_intercept=True, diagonalize_method="cholesky",
+        return_predictions=True, progress_bar=False,
+    )
+    ref_chol_ue = _reference_nested_mkr(
+        Ks=Ks_ue_s, Y=Y_ue_s, n_iter=gammas_ue, alphas=alphas_c, cv=cv_ue_s,
+        fit_intercept=True,
+    )
+    assert_array_almost_equal(
+        out_chol_ue[3], ref_chol_ue["predictions"], decimal=decimal)
+
+    # Indefinite kernel with diagonalize_method="cholesky" falls back to eigh;
+    # also test all-underregularized alphas (both split=False and split=True).
+    X_sig = rng.randn(36, 5).astype(np_dtype)
+    K_sig = sklearn.metrics.pairwise.pairwise_kernels(
+        X_sig, metric="sigmoid", gamma=1.0, coef0=1.0).astype(np_dtype)
+    Ks_sig = backend.asarray(K_sig[None], dtype=b_dtype)
+    g_one = backend.ones_like(Ks_sig, shape=(1, 1))
+    out_sig_chol = solve_multiple_kernel_ridge_nested_cv(
+        Ks=Ks_sig, Y=Y_eq[:36], n_iter=g_one,
+        alphas=backend.asarray(
+            np.array([0.02, 100.0], dtype=np_dtype), dtype=b_dtype),
+        cv=4, diagonalize_method="cholesky", conservative=True,
+        return_predictions=True, progress_bar=False,
+    )
+    assert np.all(np.isfinite(backend.to_numpy(out_sig_chol[1])))
+
+    tiny_alphas = backend.asarray(
+        np.array([1e-3, 2e-3], dtype=np_dtype), dtype=b_dtype)
+    for sp_flag in (False, True):
+        out_under = solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_sig, Y=Y_eq[:36], n_iter=g_one, alphas=tiny_alphas, cv=4,
+            split=sp_flag, return_predictions=True, progress_bar=False,
+        )
+        assert np.all(backend.to_numpy(out_under[3]) == 0)
+
+    # 2. In-loop asymptotic huge alpha with split=False, return_weights=None
+    # across r2_score/correlation_score, conservative=True, fit_intercept.
+    huge_val = 1e12 if dtype == "float32" else 1e20
+    alphas_huge = backend.asarray(
+        np.array([huge_val], dtype=np_dtype), dtype=b_dtype)
+    for fi in (False, True):
+        for sf, cons in ((r2_score, True), (correlation_score, False)):
+            out_z = solve_multiple_kernel_ridge_nested_cv(
+                Ks=Ks_eq, Y=Y_eq + (2.0 if fi else 0.0), n_iter=gammas_eq,
+                alphas=alphas_huge, cv=4, fit_intercept=fi, score_func=sf,
+                conservative=cons, return_predictions=True,
+                progress_bar=False,
+            )
+            assert np.all(np.isfinite(backend.to_numpy(out_z[3])))
+
+    # Scalar alpha input
+    out_scalar = solve_multiple_kernel_ridge_nested_cv(
+        Ks=Ks_eq, Y=Y_eq, n_iter=gammas_eq, alphas=1.0, cv=4,
+        return_predictions=True, progress_bar=False,
+    )
+    assert out_scalar[3].shape == Y_eq.shape
+
+    # 3. Estimator branches: KernelRidgeNestedCV sample_weight, warn=True,
+    # return_predictions=False, refit clearing dual_coef_/intercept_; and
+    # MultipleKernelRidgeNestedCV primal weights, 1D y get_primal_coef, etc.
+    Xs_small, Ks_small, Y_small, _, _ = _make_run_dataset(
+        backend, n_runs=3, run_sizes=[8, 8, 8], n_featuress=(4, 5),
+        n_targets=3, dtype=dtype, seed=151,
+    )
+    sw_small = backend.asarray_like(np.linspace(0.5, 1.5, 24), Ks_small)
+    with pytest.warns(UserWarning, match="slower than solving ridge"):
+        kr_est = KernelRidgeNestedCV(
+            alphas=(0.5, 5.0), kernel="linear", cv=3, fit_intercept=True,
+            warn=True, solver_params=dict(return_weights=True),
+        ).fit(Xs_small[0], Y_small, sample_weight=sw_small)
+    assert hasattr(kr_est, "dual_coef_") and hasattr(kr_est, "intercept_")
+    kr_est.set_params(
+        fit_intercept=False, warn=False,
+        solver_params=dict(return_predictions=False),
+    )
+    kr_est.fit(Xs_small[0], Y_small)
+    assert not hasattr(kr_est, "dual_coef_")
+    assert not hasattr(kr_est, "intercept_")
+    assert kr_est.oof_predictions_ is None
+    with pytest.raises(ValueError, match="return_predictions"):
+        kr_est.fit_predict(Xs_small[0], Y_small)
+
+    # MultipleKernelRidgeNestedCV with 1D y, sample_weight, split=True,
+    # return_alphas=True, get_primal_coef, and return_weights="primal".
+    mkr_1d = MultipleKernelRidgeNestedCV(
+        kernels="precomputed", cv=3, fit_intercept=True, random_state=0,
+        solver_params=dict(
+            n_iter=2, alphas=[0.5, 5.0], split=True, return_weights="dual",
+            return_alphas=True, progress_bar=False,
+        ),
+    ).fit(Ks_small, Y_small[:, 0], sample_weight=sw_small)
+    primal_1d = mkr_1d.get_primal_coef(Xs_small)
+    assert primal_1d[0].shape == (3, 4)
+    mkr_1d.set_params(
+        fit_intercept=False,
+        solver_params=dict(
+            n_iter=2, alphas=[0.5, 5.0], Xs=Xs_small, return_weights="primal",
+            progress_bar=False,
+        ),
+    )
+    mkr_1d.fit(Ks_small, Y_small[:, 0])
+    assert hasattr(mkr_1d, "coef_") and not hasattr(mkr_1d, "dual_coef_")
+    assert not hasattr(mkr_1d, "intercept_")
+    with pytest.raises(ValueError, match="Outer-fold dual weights"):
+        mkr_1d.predict(Ks_small)
+    with pytest.raises(ValueError, match="Outer-fold dual weights"):
+        mkr_1d.get_primal_coef(Xs_small)
+    mkr_1d.set_params(solver_params=dict(n_iter=2, alphas=[0.5, 5.0]))
+    mkr_1d.fit(Ks_small, Y_small[:, 0])
+    assert not hasattr(mkr_1d, "coef_")
+
+    mkr_lin = MultipleKernelRidgeNestedCV(
+        kernels=("linear", "polynomial"), cv=3, random_state=0,
+        solver_params=dict(
+            n_iter=2, alphas=[0.5, 5.0], return_weights="dual",
+            progress_bar=False,
+        ),
+    ).fit(Xs_small[0], Y_small)
+    with pytest.raises(ValueError, match="precomputed kernels"):
+        mkr_lin.get_primal_coef(Xs_small)
+
+    # 4. Input validation errors
+    with pytest.raises(ValueError, match="Inconsistent number of samples"):
+        KernelRidgeNestedCV(cv=3, warn=False).fit(Xs_small[0], Y_small[:10])
+    with pytest.raises(ValueError, match="Inconsistent number of samples"):
+        KernelRidgeNestedCV(cv=3, warn=False).fit(
+            Xs_small[0], Y_small, sample_weight=sw_small[:5])
+    with pytest.raises(ValueError, match="Inconsistent number of samples"):
+        MultipleKernelRidgeNestedCV(kernels="precomputed", cv=3).fit(
+            Ks_small, Y_small[:10])
+    with pytest.raises(ValueError, match="Inconsistent number of samples"):
+        MultipleKernelRidgeNestedCV(kernels="precomputed", cv=3).fit(
+            Ks_small, Y_small, sample_weight=sw_small[:5])
+
+    with pytest.raises(ValueError, match="columns, expected"):
+        solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_small, Y=Y_small,
+            n_iter=backend.ones_like(Ks_small, shape=(2, 5)), cv=3)
+    with pytest.raises(ValueError, match="Unknown parameter n_iter"):
+        solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_small, Y=Y_small, n_iter="invalid", cv=3)
+    with pytest.raises(ValueError, match="Unknown method"):
+        solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_small, Y=Y_small, n_iter=2, diagonalize_method="bad", cv=3)
+    with pytest.raises(ValueError, match="Unknown parameter return_weights"):
+        solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_small, Y=Y_small, n_iter=2, return_weights="bad", cv=3)
+    with pytest.raises(ValueError, match="Xs is needed"):
+        solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_small, Y=Y_small, n_iter=2, return_weights="primal", cv=3)
+    with pytest.raises(NotImplementedError, match="local_alpha=False"):
+        solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_small, Y=Y_small, n_iter=2, conservative=True,
+            local_alpha=False, cv=3)
+    with pytest.raises(ValueError, match="Ks must have shape"):
+        solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_small[:, :10, :10], Y=Y_small, n_iter=2, cv=3)
+
+    class _RawSplitter:
+        def __init__(self, splits):
+            self._splits = splits
+
+        def split(self, X, y=None, groups=None):
+            return iter(self._splits)
+
+    bad_2d = _RawSplitter([
+        (np.arange(16)[:, None], np.arange(16, 24)),
+        (np.arange(8, 24), np.arange(8)),
+        (np.concatenate([np.arange(8), np.arange(16, 24)]), np.arange(8, 16)),
+    ])
+    with pytest.raises(ValueError, match="1D integer arrays"):
+        solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_small, Y=Y_small, n_iter=2, cv=bad_2d)
+
+    bad_empty = _RawSplitter([
+        (np.arange(24), np.array([], dtype=int)),
+        (np.arange(16), np.arange(16, 24)),
+        (np.arange(8, 24), np.arange(8)),
+    ])
+    with pytest.raises(ValueError, match="Empty train or test"):
+        solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_small, Y=Y_small, n_iter=2, cv=bad_empty)
+
+    bad_oob = _RawSplitter([
+        (np.arange(16), np.arange(16, 25)),
+        (np.arange(16), np.arange(16, 24)),
+        (np.arange(8, 24), np.arange(8)),
+    ])
+    with pytest.raises(ValueError, match="exceed number of samples"):
+        solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_small, Y=Y_small, n_iter=2, cv=bad_oob)
+
+    bad_overlap = _RawSplitter([
+        (np.arange(17), np.arange(16, 23)),
+        (np.arange(16), np.arange(16, 24)),
+        (np.arange(8, 24), np.arange(8)),
+    ])
+    with pytest.raises(ValueError, match="overlap"):
+        solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_small, Y=Y_small, n_iter=2, cv=bad_overlap)
+
+    bad_dup = _RawSplitter([
+        (np.zeros(16, dtype=int), np.arange(16, 24)),
+        (np.arange(16), np.arange(16, 24)),
+        (np.arange(8, 24), np.arange(8)),
+    ])
+    with pytest.raises(ValueError, match="cover all samples"):
+        solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_small, Y=Y_small, n_iter=2, cv=bad_dup)
+
+    # 5. HIMALAYA_SKIP_FIT environment variable support
+    monkeypatch.setenv("HIMALAYA_SKIP_FIT", "True")
+    with pytest.warns(UserWarning, match="HIMALAYA_SKIP_FIT"):
+        skip_out = solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks_small, Y=Y_small, n_iter=2, cv=3, return_predictions=True,
+            return_weights="dual", progress_bar=False,
+        )
+    assert skip_out[3].shape == Y_small.shape
