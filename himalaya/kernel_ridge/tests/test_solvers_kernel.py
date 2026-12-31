@@ -1646,7 +1646,10 @@ def test_solve_kernel_ridge_eigenvalues_svd_psd_nullspace(
             w_e_np = backend.to_numpy(out_e[0] if fi else out_e)
             assert (np.linalg.norm(w_s_np - w_e_np)
                     / np.linalg.norm(w_e_np) < 2e-3)
-            np.testing.assert_allclose(w_s_np, w_e_np, rtol=1e-3, atol=5e-3)
+            # With alpha=0.05, min |lambda + alpha| is about 2e-3, which
+            # amplifies float32 roundoff, so scale atol with the weights.
+            np.testing.assert_allclose(
+                w_s_np, w_e_np, rtol=1e-3, atol=2e-3 * np.abs(w_e_np).max())
 
         # 2) Shifted rank-deficient PSD kernel K = X @ X.T - 0.1 * I
         X_sh = backend.asarray(
