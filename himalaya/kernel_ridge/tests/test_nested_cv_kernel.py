@@ -1253,3 +1253,159 @@ def test_nested_cv_cholesky_asymptotic_skip_fit_and_error_branches(
             return_weights="dual", progress_bar=False,
         )
     assert skip_out[3].shape == Y_small.shape
+
+
+def test_nested_cv_auto_cholesky_heuristic_and_docstrings():
+    """Verify _should_try_cholesky_nested CUDA heuristic and docstrings."""
+    from himalaya.kernel_ridge._nested_cv import _should_try_cholesky_nested
+
+    a_few = np.array([1.0, 10.0, 100.0])
+    a_many = np.logspace(0, 3, 8)
+    a_small = np.array([1e-3, 1.0])
+
+    # Explicit method overrides
+    assert not _should_try_cholesky_nested(
+        "eigh", True, a_few, 100.0, 256, True, "torch_cuda")
+    assert not _should_try_cholesky_nested(
+        "svd", True, a_few, 100.0, 256, True, "torch_cuda")
+    assert not _should_try_cholesky_nested(
+        "cholesky", False, a_few, 100.0, 256, True, "torch_cuda")
+    assert _should_try_cholesky_nested(
+        "cholesky", True, a_many, 1e8, 64, True, "numpy")
+
+    # "auto" selects Cholesky only on CUDA with n >= 128, <= 5 active
+    # well-conditioned positive alphas
+    assert _should_try_cholesky_nested(
+        "auto", True, a_few, 100.0, 256, True, "torch_cuda")
+    assert _should_try_cholesky_nested(
+        "auto", True, a_few, 100.0, 256, False, "cupy")
+    assert _should_try_cholesky_nested(
+        "auto", True, np.empty(0), 100.0, 256, True, "torch_cuda")
+    assert not _should_try_cholesky_nested(
+        "auto", True, a_few, 100.0, 256, True, "numpy")
+    assert not _should_try_cholesky_nested(
+        "auto", True, a_few, 100.0, 256, True, "torch")
+    assert not _should_try_cholesky_nested(
+        "auto", True, a_few, 100.0, 256, True, "torch_mps")
+    assert not _should_try_cholesky_nested(
+        "auto", True, a_few, 100.0, 64, True, "torch_cuda")
+    assert not _should_try_cholesky_nested(
+        "auto", True, a_many, 100.0, 256, True, "torch_cuda")
+    assert not _should_try_cholesky_nested(
+        "auto", True, a_small, 100.0, 256, True, "torch_cuda")
+
+    # Docstring consistency for conservative rule (standard deviation, not SE)
+    assert "standard deviation" in solve_kernel_ridge_nested_cv.__doc__
+    assert "standard-error" not in solve_kernel_ridge_nested_cv.__doc__
+    assert "standard deviation" in (
+        solve_multiple_kernel_ridge_nested_cv.__doc__
+    )
+
+
+@pytest.mark.parametrize("fit_intercept", [False, True])
+@pytest.mark.parametrize("split_and_dual", [False, True])
+@pytest.mark.parametrize("backend", ALL_BACKENDS)
+def test_solve_multiple_kernel_ridge_nested_cv_cholesky_float32_stabilization(
+        backend, fit_intercept, split_and_dual):
+    """Verify float32 Cholesky promotes ill-conditioned small alphas to float64
+    across padded/shuffled and unpadded fold layouts, in-loop OOF capture, and
+    post-loop weights/split evaluation."""
+    backend = set_backend(backend)
+    rng = np.random.RandomState(171)
+    run_sizes = [22, 26, 24, 24]
+    n_samples = sum(run_sizes)
+    runs = np.concatenate([
+        np.full(sz, r, dtype=int) for r, sz in enumerate(run_sizes)
+    ])
+    perm = rng.permutation(n_samples)
+    runs_shuf = runs[perm]
+    cv_shuf = PredefinedSplit(runs_shuf)
+
+    p = 140
+    scales = 500.0 * (np.arange(1, p + 1, dtype=np.float64) ** -1.2)
+    X64_a = (rng.randn(n_samples, p) * scales[None, :])[perm]
+    X64_b = (rng.randn(n_samples, p) * 1.0)[perm]
+    Y_sig = (
+        X64_a @ (rng.randn(p, 5) / np.sqrt(p))
+        + X64_b @ (rng.randn(p, 5) / np.sqrt(p))
+        + 0.08 * rng.randn(n_samples, 5)
+    )
+    # Weak-signal target selects moderate/large alpha (1e5, native float32) and
+    # pure-noise target selects asymptotic alpha (1e13).
+    Y_weak = (
+        0.015 * (X64_b @ (rng.randn(p, 1) / np.sqrt(p)))
+        + 1.5 * rng.randn(n_samples, 1)
+    )
+    Y_noise = 2.0 * rng.randn(n_samples, 1)
+    Y64 = np.hstack([Y_sig, Y_weak, Y_noise]) + (2.5 if fit_intercept else 0.0)
+    if not fit_intercept:
+        for r in range(len(run_sizes)):
+            mk = runs_shuf == r
+            Y64[mk] -= Y64[mk].mean(0, keepdims=True)
+    Ks64 = np.stack([X64_a @ X64_a.T, X64_b @ X64_b.T])
+    gammas64 = np.array([[0.8, 0.2], [0.4, 0.6]], dtype=np.float64)
+    # Include float64-stabilized small alphas (1e-3, 1e-1), a native
+    # well-conditioned large alpha (1e5), and an asymptotic huge alpha (1e13).
+    alphas64 = np.array([1e-3, 1e-1, 1e5, 1e13], dtype=np.float64)
+
+    set_backend("numpy")
+    ref64 = solve_multiple_kernel_ridge_nested_cv(
+        Ks=Ks64, Y=Y64, n_iter=gammas64, alphas=alphas64, cv=cv_shuf,
+        fit_intercept=fit_intercept, return_predictions=True,
+        split=split_and_dual,
+        return_weights="dual" if split_and_dual else None,
+        diagonalize_method="eigh", progress_bar=False,
+    )
+
+    backend = set_backend(backend)
+    Ks32 = backend.asarray(Ks64.astype(np.float32), dtype=backend.float32)
+    Y32 = backend.asarray(Y64.astype(np.float32), dtype=backend.float32)
+    g32 = backend.asarray(gammas64.astype(np.float32), dtype=backend.float32)
+    a32 = backend.asarray(alphas64.astype(np.float32), dtype=backend.float32)
+
+    out_chol32 = solve_multiple_kernel_ridge_nested_cv(
+        Ks=Ks32, Y=Y32, n_iter=g32, alphas=a32, cv=cv_shuf,
+        fit_intercept=fit_intercept, return_predictions=True,
+        split=split_and_dual,
+        return_weights="dual" if split_and_dual else None,
+        diagonalize_method="cholesky", progress_bar=False,
+    )
+    np.testing.assert_allclose(
+        backend.to_numpy(out_chol32[2]), ref64[2], rtol=2e-3, atol=2e-3)
+    np.testing.assert_allclose(
+        backend.to_numpy(out_chol32[1]), ref64[1], rtol=2e-3, atol=2e-3)
+    np.testing.assert_allclose(
+        backend.to_numpy(out_chol32[3]), ref64[3], rtol=5e-3, atol=1e-2)
+    if split_and_dual:
+        np.testing.assert_allclose(
+            backend.to_numpy(out_chol32[4]), ref64[4], rtol=5e-3, atol=1e-2)
+
+    # Exercise contiguous equal-fold (is_identity_equal) and unpadded_f64
+    # Cholesky paths when one fold is much larger (5 * 78 = 390 > 96 + 256).
+    if not split_and_dual:
+        for cv_extra in (
+            4,
+            PredefinedSplit(np.concatenate([
+                np.zeros(78, dtype=int),
+                np.ones(5, dtype=int),
+                np.full(5, 2, dtype=int),
+                np.full(4, 3, dtype=int),
+                np.full(4, 4, dtype=int),
+            ])),
+        ):
+            set_backend("numpy")
+            ref_ex = solve_multiple_kernel_ridge_nested_cv(
+                Ks=Ks64, Y=Y64[:, :4], n_iter=gammas64[:1],
+                alphas=alphas64[:2], cv=cv_extra, fit_intercept=fit_intercept,
+                return_predictions=True, diagonalize_method="eigh",
+                progress_bar=False,
+            )
+            backend = set_backend(backend)
+            out_ex = solve_multiple_kernel_ridge_nested_cv(
+                Ks=Ks32, Y=Y32[:, :4], n_iter=g32[:1], alphas=a32[:2],
+                cv=cv_extra, fit_intercept=fit_intercept,
+                return_predictions=True, diagonalize_method="cholesky",
+                progress_bar=False,
+            )
+            np.testing.assert_allclose(
+                backend.to_numpy(out_ex[3]), ref_ex[3], rtol=5e-3, atol=1e-2)
