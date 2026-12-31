@@ -470,12 +470,17 @@ def test_n_targets_batch(backend, Estimator):
     backend = set_backend(backend)
     Xs, Ks, Y = _create_dataset(backend)
 
+    # KernelRidge has no random_state parameter, so seed the solver directly.
+    # Otherwise gradient_descent uses a different step size in each fit.
+    solver_params = dict(random_state=0) if Estimator is KernelRidge else {}
+
     for solver in Estimator.ALL_SOLVERS.keys():
-        model = Estimator(solver=solver, solver_params=dict(n_targets_batch=2))
+        model = Estimator(solver=solver, solver_params=dict(
+            n_targets_batch=2, **solver_params))
         model.random_state = 0
         model.fit(Xs[0], Y)
 
-        reference = Estimator(solver=solver)
+        reference = Estimator(solver=solver, solver_params=solver_params)
         reference.random_state = 0
         reference.fit(Xs[0], Y)
 
