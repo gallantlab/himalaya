@@ -7,6 +7,8 @@ from sklearn.utils.validation import check_is_fitted
 from ._solvers import KERNEL_RIDGE_SOLVERS
 from ._solvers import WEIGHTED_KERNEL_RIDGE_SOLVERS
 from ._hyper_gradient import MULTIPLE_KERNEL_RIDGE_SOLVERS
+from ._nested_cv import KERNEL_RIDGE_NESTED_CV_SOLVERS
+from ._nested_cv import MULTIPLE_KERNEL_RIDGE_NESTED_CV_SOLVERS
 from ._random_search import KERNEL_RIDGE_CV_SOLVERS
 from ._kernels import pairwise_kernels
 from ._kernels import PAIRWISE_KERNEL_FUNCTIONS
@@ -1216,6 +1218,705 @@ class WeightedKernelRidge(_BaseWeightedKernelRidge):
             self.dual_coef_ = self.dual_coef_[:, 0]
 
         return self
+
+
+class KernelRidgeNestedCV(KernelRidge):
+    """Kernel ridge regression with closed-form nested cross-validation.
+
+    Evaluates nested leave-one-fold-out cross-validation over ``alphas`` in
+    closed form, using a single kernel decomposition across all outer and inner
+    folds instead of ``n_splits * (n_splits - 1)`` inner decompositions.
+
+    Parameters
+    ----------
+    alphas : array of shape (n_alphas, ), default=[0.1, 1]
+        List of L2 regularization parameters to try.
+
+    kernel : str or callable, default="linear"
+        Kernel mapping. Available kernels are: 'linear', 'polynomial', 'poly',
+        'rbf', 'sigmoid', 'cosine', or 'precomputed'.
+
+    kernel_params : dict or None, default=None
+        Additional parameters for the kernel function.
+
+    solver : str in {'eigenvalues', 'svd'}, default="eigenvalues"
+        Algorithm used during the fit. 'svd' is slower but more stable.
+
+    solver_params : dict or None, default=None
+        Additional parameters for the solver. See more details in the
+        docstring of ``KernelRidgeNestedCV.ALL_SOLVERS[solver]``.
+
+    fit_intercept : bool, default=False
+        Whether to fit an intercept on each training split.
+
+    cv : int or scikit-learn splitter, default=5
+        Cross-validation splitter defining ``n_splits >= 3`` non-overlapping
+        outer folds (also reused as inner leave-one-fold-out folds).
+
+    Y_in_cpu : bool, default=False
+        If True, keep the target values ``y`` in CPU memory (slower).
+
+    force_cpu : bool, default=False
+        If True, computations will be performed on CPU, ignoring the
+        current backend.
+
+    warn : bool, default=True
+        If True, warn if ``n_samples > n_features`` with a linear kernel.
+
+    Attributes
+    ----------
+    best_alphas_ : array of shape (n_splits, n_targets) or (n_splits, )
+        Selected regularization parameter ``alpha`` per outer fold.
+
+    test_scores_ : array of shape (n_splits, n_targets) or (n_splits, )
+        Outer test scores per outer fold.
+
+    cv_scores_ : array of shape (n_splits, n_targets) or (n_splits, )
+        Best inner cross-validation score per outer fold (on CPU memory).
+
+    oof_predictions_ : array of shape (n_samples, n_targets), (n_samples, ), \
+            or None
+        Out-of-fold outer test predictions across all samples (unless disabled
+        via ``solver_params={'return_predictions': False}``).
+
+    dual_coef_ : array of shape (n_splits, n_samples, n_targets) or \
+            (n_splits, n_samples)
+        Outer-fold dual coefficients on CPU memory. Only present if
+        ``solver_params={'return_weights': True}``.
+
+    intercept_ : array of shape (n_splits, n_targets) or (n_splits, )
+        Outer-fold intercepts on CPU memory. Only present if
+        ``fit_intercept=True``.
+
+    X_fit_ : array of shape (n_samples, n_features) or None
+        Training data, or None if ``kernel == "precomputed"``.
+
+    n_features_in_ : int
+        Number of features (or samples if ``kernel == "precomputed"``).
+
+    n_splits_ : int
+        Number of outer cross-validation splits.
+
+    dtype_ : str
+        Dtype of input data.
+
+    Examples
+    --------
+    >>> from himalaya.kernel_ridge import KernelRidgeNestedCV
+    >>> import numpy as np
+    >>> X = np.random.randn(30, 10)
+    >>> Y = np.random.randn(30, 3)
+    >>> model = KernelRidgeNestedCV(alphas=[0.1, 1.0, 10.0], cv=5)
+    >>> model.fit(X, Y)
+    KernelRidgeNestedCV(alphas=[0.1, 1.0, 10.0])
+    """
+    ALL_SOLVERS = KERNEL_RIDGE_NESTED_CV_SOLVERS
+
+    def __init__(self, alphas=(0.1, 1.0), kernel="linear", kernel_params=None,
+                 solver="eigenvalues", solver_params=None, fit_intercept=False,
+                 cv=5, Y_in_cpu=False, force_cpu=False, warn=True):
+        self.alphas = alphas
+        self.kernel = kernel
+        self.kernel_params = kernel_params
+        self.solver = solver
+        self.solver_params = solver_params
+        self.fit_intercept = fit_intercept
+        self.cv = cv
+        self.Y_in_cpu = Y_in_cpu
+        self.force_cpu = force_cpu
+        self.warn = warn
+
+    @force_cpu_backend
+    def fit(self, X, y=None, groups=None, sample_weight=None):
+        """Fit nested cross-validated kernel ridge regression model.
+
+        Parameters
+        ----------
+        X : array of shape (n_samples, n_features) or (n_samples, n_samples)
+            Input features, or precomputed kernel if ``kernel="precomputed"``.
+
+        y : array of shape (n_samples, ) or (n_samples, n_targets)
+            Target values.
+
+        groups : array-like of shape (n_samples, ) or None, default=None
+            Group/run labels passed to ``cv.split`` when not None.
+
+        sample_weight : array of shape (n_samples, ) or None, default=None
+            Individual weights for each sample.
+
+        Returns
+        -------
+        self : returns an instance of self.
+        """
+        backend = get_backend()
+        accept_sparse = (
+            False if self.kernel == "precomputed" else ("csr", "csc")
+        )
+        X = validate_data(
+            self, X, reset=True, accept_sparse=accept_sparse, ndim=2)
+        self.dtype_ = _get_string_dtype(X)
+        device = "cpu" if self.Y_in_cpu else None
+        y = check_array(y, dtype=self.dtype_, ndim=[1, 2], device=device)
+        if X.shape[0] != y.shape[0]:
+            raise ValueError("Inconsistent number of samples.")
+
+        if sample_weight is not None:
+            sample_weight = check_array(
+                sample_weight, dtype=self.dtype_, ndim=1)
+            if sample_weight.shape[0] != y.shape[0]:
+                raise ValueError("Inconsistent number of samples.")
+
+        alphas = check_array(self.alphas, dtype=self.dtype_, ndim=1)
+
+        n_samples, n_features = X.shape
+        if n_samples > n_features and self.kernel == "linear" and self.warn:
+            warnings.warn(
+                "Solving linear kernel ridge is slower than solving ridge when"
+                f" n_samples > n_features (here {n_samples} > {n_features}). "
+                "Use warn=False to silence this warning.", UserWarning)
+
+        K = self._get_kernel(X)
+        self.X_fit_ = _to_cpu(X) if self.kernel != "precomputed" else None
+        del X
+
+        ravel = False
+        if y.ndim == 1:
+            y = y[:, None]
+            ravel = True
+
+        sw = None
+        if sample_weight is not None:
+            sample_weight = backend.asarray(sample_weight)
+            sw = backend.sqrt(sample_weight)[:, None]
+            y = y * backend.to_cpu(sw) if self.Y_in_cpu else y * sw
+            K = K * (sw @ sw.T)
+
+        solver_params = dict(self.solver_params or {})
+        return_predictions = solver_params.get("return_predictions", True)
+        return_weights = bool(solver_params.get("return_weights", False))
+        extra_defaults = {}
+        if "return_predictions" not in solver_params:
+            extra_defaults["return_predictions"] = True
+
+        out = self._call_solver(
+            K=K, Y=y, cv=self.cv, groups=groups, alphas=alphas,
+            Y_in_cpu=self.Y_in_cpu, fit_intercept=self.fit_intercept,
+            **extra_defaults)
+
+        idx = 0
+        self.best_alphas_ = out[idx]
+        idx += 1
+        self.test_scores_ = out[idx]
+        idx += 1
+        self.cv_scores_ = out[idx]
+        idx += 1
+
+        if return_predictions:
+            preds = out[idx]
+            idx += 1
+            if sw is not None:
+                sw_p = (
+                    backend.to_cpu(sw)
+                    if not backend.is_in_gpu(preds) else sw
+                )
+                safe_sw = backend.copy(sw_p)
+                safe_sw[safe_sw == 0] = 1
+                preds = preds / safe_sw
+            self.oof_predictions_ = preds
+        else:
+            self.oof_predictions_ = None
+
+        if return_weights:
+            dual_w = out[idx]
+            idx += 1
+            if sw is not None:
+                sw_cpu = backend.to_cpu(sw)
+                dual_w = dual_w * sw_cpu[None, :, :]
+            self.dual_coef_ = dual_w
+        elif hasattr(self, "dual_coef_"):
+            delattr(self, "dual_coef_")
+
+        if self.fit_intercept:
+            self.intercept_ = out[idx]
+        elif hasattr(self, "intercept_"):
+            delattr(self, "intercept_")
+
+        self.n_splits_ = int(self.best_alphas_.shape[0])
+        self._ravel_y_ = ravel
+
+        if ravel:
+            self.best_alphas_ = self.best_alphas_[:, 0]
+            self.test_scores_ = self.test_scores_[:, 0]
+            self.cv_scores_ = self.cv_scores_[:, 0]
+            if self.oof_predictions_ is not None:
+                self.oof_predictions_ = self.oof_predictions_[:, 0]
+            if return_weights:
+                self.dual_coef_ = self.dual_coef_[:, :, 0]
+            if self.fit_intercept:
+                self.intercept_ = self.intercept_[:, 0]
+
+        return self
+
+    @force_cpu_backend
+    def fit_predict(self, X, y=None, groups=None, sample_weight=None):
+        """Fit nested CV model and return out-of-fold predictions."""
+        self.fit(X, y=y, groups=groups, sample_weight=sample_weight)
+        if self.oof_predictions_ is None:
+            raise ValueError(
+                "Out-of-fold predictions were disabled via "
+                "solver_params={'return_predictions': False}."
+            )
+        return self.oof_predictions_
+
+    @force_cpu_backend
+    def predict(self, X):
+        """Predict on new samples using the average of the outer-fold models.
+
+        Requires ``solver_params={'return_weights': True}`` during ``fit``.
+        """
+        check_is_fitted(self, attributes=["best_alphas_", "test_scores_"])
+        if not hasattr(self, "dual_coef_"):
+            raise ValueError(
+                "Outer-fold dual weights were not stored during fit. "
+                "Set solver_params={'return_weights': True} to predict on new "
+                "data, or use `fit_predict` / `oof_predictions_` for nested "
+                "cross-validation out-of-fold predictions."
+            )
+        backend = get_backend()
+        accept_sparse = (
+            False if self.kernel == "precomputed" else ("csr", "csc")
+        )
+        X = validate_data(
+            self, X, reset=False, dtype=self.dtype_,
+            accept_sparse=accept_sparse, ndim=2)
+        K_te = backend.to_cpu(self._get_kernel(X, self.X_fit_))
+        dual_mean = backend.to_cpu(self.dual_coef_).mean(0)
+        Y_hat = K_te @ dual_mean
+        if self.fit_intercept:
+            Y_hat += backend.to_cpu(self.intercept_).mean(0)
+        return Y_hat
+
+    @force_cpu_backend
+    def score(self, X, y):
+        """Score ensemble of outer-fold models on new data ``(X, y)``."""
+        y_pred = self.predict(X)
+        target_ndim = 1 if self._ravel_y_ else 2
+        y_true = check_array(y, dtype=self.dtype_, ndim=target_ndim)
+        if self._ravel_y_:
+            return r2_score(y_true[:, None], y_pred[:, None])[0]
+        return r2_score(y_true, y_pred)
+
+    @force_cpu_backend
+    def get_primal_coef(self, X_fit=None):
+        """Return per-outer-fold primal coefficients for a linear kernel."""
+        check_is_fitted(self, attributes=["best_alphas_", "test_scores_"])
+        if not hasattr(self, "dual_coef_"):
+            raise ValueError(
+                "Outer-fold dual weights were not stored during fit. "
+                "Set solver_params={'return_weights': True}."
+            )
+        backend = get_backend()
+        if self.kernel == "linear":
+            X_fit_T = backend.to_cpu(self.X_fit_.T)
+        elif self.kernel == "precomputed":
+            if X_fit is None:
+                raise ValueError(
+                    "get_primal_coef requires the training features `X_fit`."
+                )
+            X_fit_T = backend.to_cpu(X_fit.T)
+        else:
+            raise ValueError(
+                "The primal coefficients can only be computed when using a "
+                "linear kernel."
+            )
+        dual_cpu = backend.to_cpu(self.dual_coef_)
+        return backend.stack([X_fit_T @ dual_cpu[i]
+                              for i in range(self.n_splits_)])
+
+
+class MultipleKernelRidgeNestedCV(_BaseWeightedKernelRidge):
+    """Multiple-kernel ridge regression with closed-form nested
+    cross-validation.
+
+    Evaluates nested leave-one-fold-out cross-validation in closed form using
+    the block-Woodbury / Schur-complement identity of Cao & Stringer (2026)
+    and symmetric pair sharing of Schuler & Hines (2026). Each hyperparameter
+    candidate ``gamma`` requires only one kernel decomposition on all samples
+    instead of ``n_splits * (n_splits - 1)`` inner-fold decompositions.
+
+    Parameters
+    ----------
+    kernels : list of (str or callable), or "precomputed", \
+            default=["linear", "polynomial"]
+        List of kernel mappings, or ``"precomputed"`` to pass a 3D kernel array
+        of shape ``(n_kernels, n_samples, n_samples)`` (e.g. from
+        ``ColumnKernelizer``).
+
+    kernels_params : list of dict, or None, default=None
+        Additional parameters for the kernel functions.
+
+    solver : str, default="random_search"
+        Algorithm used during the fit, ``"random_search"``.
+
+    solver_params : dict or None, default=None
+        Additional parameters for the solver. See more details in the
+        docstring of ``MultipleKernelRidgeNestedCV.ALL_SOLVERS[solver]``.
+
+    fit_intercept : bool, default=False
+        Whether to fit an intercept on each training split.
+
+    cv : int or scikit-learn splitter, default=5
+        Cross-validation splitter defining ``n_splits >= 3`` non-overlapping
+        outer folds (also reused as inner leave-one-fold-out folds).
+
+    random_state : int, RandomState, or None, default=None
+        Random generator seed. Use an int for deterministic search.
+
+    Y_in_cpu : bool, default=False
+        If True, keep the target values ``y`` in CPU memory (slower).
+
+    force_cpu : bool, default=False
+        If True, computations will be performed on CPU, ignoring the
+        current backend.
+
+    Attributes
+    ----------
+    deltas_ : array of shape (n_splits, n_kernels, n_targets) or \
+            (n_splits, n_kernels)
+        Selected log kernel weights ``log(gamma / alpha)`` per outer fold.
+
+    test_scores_ : array of shape (n_splits, n_targets), (n_splits, ), or \
+            (n_splits, n_kernels, n_targets)
+        Outer test scores per outer fold (split across kernels if
+        ``solver_params={'split': True}``).
+
+    cv_scores_ : array of shape (n_splits, n_iter, n_targets) or \
+            (n_splits, n_iter)
+        Inner cross-validation scores per outer fold and iteration (on CPU).
+
+    best_alphas_ : array of shape (n_splits, n_targets) or (n_splits, )
+        Selected regularization parameters per outer fold.
+
+    oof_predictions_ : array of shape (n_samples, n_targets), (n_samples, ), \
+            (n_kernels, n_samples, n_targets), or None
+        Out-of-fold outer test predictions across all samples (unless disabled
+        via ``solver_params={'return_predictions': False}``).
+
+    dual_coef_ : array of shape (n_splits, n_samples, n_targets) or \
+            (n_splits, n_samples)
+        Outer-fold dual coefficients on CPU memory. Only present if
+        ``solver_params={'return_weights': 'dual'}``.
+
+    intercept_ : array of shape (n_splits, n_targets) or (n_splits, )
+        Outer-fold intercepts on CPU memory. Only present if
+        ``fit_intercept=True``.
+
+    X_fit_ : array of shape (n_samples, n_features) or None
+        Training data, or None if ``kernels == "precomputed"``.
+
+    n_features_in_ : int
+        Number of features (or samples if ``kernels == "precomputed"``).
+
+    n_splits_ : int
+        Number of outer cross-validation splits.
+
+    dtype_ : str
+        Dtype of input data.
+
+    Examples
+    --------
+    >>> from himalaya.kernel_ridge import MultipleKernelRidgeNestedCV
+    >>> from himalaya.kernel_ridge import ColumnKernelizer, Kernelizer
+    >>> from sklearn.pipeline import make_pipeline
+    >>> import numpy as np
+    >>> X = np.random.randn(30, 6)
+    >>> Y = np.random.randn(30, 4)
+    >>> ck = ColumnKernelizer(
+    ...     [("k1", Kernelizer("linear"), slice(0, 3)),
+    ...      ("k2", Kernelizer("linear"), slice(3, 6))])
+    >>> model = MultipleKernelRidgeNestedCV(
+    ...     kernels="precomputed", cv=5,
+    ...     solver_params=dict(n_iter=5, progress_bar=False))
+    >>> pipe = make_pipeline(ck, model)
+    >>> _ = pipe.fit(X, Y)
+    """
+    ALL_SOLVERS = MULTIPLE_KERNEL_RIDGE_NESTED_CV_SOLVERS
+
+    def __init__(self, kernels=("linear", "polynomial"), kernels_params=None,
+                 solver="random_search", solver_params=None,
+                 fit_intercept=False, cv=5, random_state=None, Y_in_cpu=False,
+                 force_cpu=False):
+        self.kernels = kernels
+        self.kernels_params = kernels_params
+        self.solver = solver
+        self.solver_params = solver_params
+        self.fit_intercept = fit_intercept
+        self.cv = cv
+        self.random_state = random_state
+        self.Y_in_cpu = Y_in_cpu
+        self.force_cpu = force_cpu
+
+    @force_cpu_backend
+    def fit(self, X, y=None, groups=None, sample_weight=None):
+        """Fit nested cross-validated multiple-kernel ridge model.
+
+        Parameters
+        ----------
+        X : array of shape (n_samples, n_features) or \
+                (n_kernels, n_samples, n_samples)
+            Training data, or precomputed kernels if
+            ``kernels="precomputed"``.
+
+        y : array of shape (n_samples, ) or (n_samples, n_targets)
+            Target values.
+
+        groups : array-like of shape (n_samples, ) or None, default=None
+            Group/run labels passed to ``cv.split`` when not None.
+
+        sample_weight : array of shape (n_samples, ) or None, default=None
+            Individual weights for each sample.
+
+        Returns
+        -------
+        self : returns an instance of self.
+        """
+        backend = get_backend()
+        ndim = 3 if self.kernels == "precomputed" else 2
+        accept_sparse = (
+            False if self.kernels == "precomputed" else ("csr", "csc")
+        )
+        X = validate_data(
+            self, X, reset=True, accept_sparse=accept_sparse, ndim=ndim)
+        self.dtype_ = _get_string_dtype(X)
+        device = "cpu" if self.Y_in_cpu else None
+        y = check_array(y, dtype=self.dtype_, ndim=[1, 2], device=device)
+
+        n_samples = X.shape[1] if self.kernels == "precomputed" else X.shape[0]
+        if n_samples != y.shape[0]:
+            raise ValueError("Inconsistent number of samples.")
+
+        if sample_weight is not None:
+            sample_weight = check_array(
+                sample_weight, dtype=self.dtype_, ndim=1)
+            if sample_weight.shape[0] != y.shape[0]:
+                raise ValueError("Inconsistent number of samples.")
+
+        Ks = self._get_kernels(X)
+        self.X_fit_ = _to_cpu(X) if self.kernels != "precomputed" else None
+        del X
+
+        ravel = False
+        if y.ndim == 1:
+            y = y[:, None]
+            ravel = True
+
+        sw = None
+        if sample_weight is not None:
+            sample_weight = backend.asarray(sample_weight)
+            sw = backend.sqrt(sample_weight)[:, None]
+            y = y * backend.to_cpu(sw) if self.Y_in_cpu else y * sw
+            Ks = Ks * (sw @ sw.T)[None]
+
+        solver_params = dict(self.solver_params or {})
+        return_predictions = solver_params.get("return_predictions", True)
+        return_weights = solver_params.get("return_weights", None)
+        return_alphas = solver_params.get("return_alphas", False)
+        extra_defaults = {}
+        if "return_predictions" not in solver_params:
+            extra_defaults["return_predictions"] = True
+
+        out = self._call_solver(
+            Ks=Ks, Y=y, cv=self.cv, groups=groups,
+            random_state=self.random_state, fit_intercept=self.fit_intercept,
+            Y_in_cpu=self.Y_in_cpu, **extra_defaults)
+
+        self.deltas_, self.test_scores_, self.cv_scores_ = out[:3]
+        rest = list(out[3:])
+
+        if return_predictions:
+            preds = rest.pop(0)
+            if sw is not None:
+                sw_p = (
+                    backend.to_cpu(sw)
+                    if not backend.is_in_gpu(preds) else sw
+                )
+                safe_sw = backend.copy(sw_p)
+                safe_sw[safe_sw == 0] = 1
+                if preds.ndim == 3:
+                    preds = preds / safe_sw[None, :, :]
+                else:
+                    preds = preds / safe_sw
+            self.oof_predictions_ = preds
+        else:
+            self.oof_predictions_ = None
+
+        if return_weights is not None:
+            weights = rest.pop(0)
+            if return_weights == "dual":
+                if sw is not None:
+                    sw_cpu = backend.to_cpu(sw)
+                    weights = weights * sw_cpu[None, :, :]
+                self.dual_coef_ = weights
+                if hasattr(self, "coef_"):
+                    delattr(self, "coef_")
+            elif return_weights == "primal":
+                self.coef_ = weights
+                if hasattr(self, "dual_coef_"):
+                    delattr(self, "dual_coef_")
+        else:
+            if hasattr(self, "dual_coef_"):
+                delattr(self, "dual_coef_")
+            if hasattr(self, "coef_"):
+                delattr(self, "coef_")
+
+        if return_alphas:
+            self.best_alphas_ = rest.pop(0)
+        elif self.solver == "random_search":
+            self.best_alphas_ = 1.0 / backend.exp(self.deltas_).sum(1)
+        else:
+            self.best_alphas_ = None
+
+        if self.fit_intercept:
+            self.intercept_ = rest.pop(0)
+        elif hasattr(self, "intercept_"):
+            delattr(self, "intercept_")
+
+        self.n_splits_ = int(self.deltas_.shape[0])
+        self._ravel_y_ = ravel
+
+        if ravel:
+            self.deltas_ = self.deltas_[:, :, 0]
+            self.test_scores_ = self.test_scores_[..., 0]
+            self.cv_scores_ = self.cv_scores_[:, :, 0]
+            if self.best_alphas_ is not None:
+                self.best_alphas_ = self.best_alphas_[:, 0]
+            if self.oof_predictions_ is not None:
+                self.oof_predictions_ = self.oof_predictions_[..., 0]
+            if hasattr(self, "dual_coef_"):
+                self.dual_coef_ = self.dual_coef_[:, :, 0]
+            if hasattr(self, "coef_"):
+                self.coef_ = self.coef_[:, :, 0]
+            if self.fit_intercept:
+                self.intercept_ = self.intercept_[:, 0]
+
+        return self
+
+    @force_cpu_backend
+    def fit_predict(self, X, y=None, groups=None, sample_weight=None):
+        """Fit nested CV model and return out-of-fold predictions."""
+        self.fit(X, y=y, groups=groups, sample_weight=sample_weight)
+        if self.oof_predictions_ is None:
+            raise ValueError(
+                "Out-of-fold predictions were disabled via "
+                "solver_params={'return_predictions': False}."
+            )
+        return self.oof_predictions_
+
+    def _predict_ensemble(self, X, split=False, include_intercept=True):
+        check_is_fitted(self, attributes=["deltas_", "test_scores_"])
+        if not hasattr(self, "dual_coef_"):
+            raise ValueError(
+                "Outer-fold dual weights were not stored during fit. "
+                "Set solver_params={'return_weights': 'dual'} to predict on "
+                "new data, or use `fit_predict` / `oof_predictions_` for "
+                "nested cross-validation out-of-fold predictions."
+            )
+
+        ndim = 3 if self.kernels == "precomputed" else 2
+        accept_sparse = (
+            False if self.kernels == "precomputed" else ("csr", "csc")
+        )
+        X = validate_data(
+            self, X, reset=False, dtype=self.dtype_,
+            accept_sparse=accept_sparse, ndim=ndim)
+        Ks = self._get_kernels(X, self.X_fit_)
+        del X
+
+        n_targets_batch = (
+            self.solver_params.get("n_targets_batch")
+            if self.solver_params is not None else None
+        )
+
+        Y_hat_sum = None
+        use_intercept = self.fit_intercept and include_intercept
+        for i_f in range(self.n_splits_):
+            intercept_i = self.intercept_[i_f] if use_intercept else None
+            if self._ravel_y_:
+                if use_intercept:
+                    intercept_i = intercept_i[None]
+                pred_i = predict_weighted_kernel_ridge(
+                    Ks=Ks, dual_weights=self.dual_coef_[i_f][:, None],
+                    deltas=self.deltas_[i_f][:, None], split=split,
+                    n_targets_batch=n_targets_batch,
+                    intercept=intercept_i)[..., 0]
+            else:
+                pred_i = predict_weighted_kernel_ridge(
+                    Ks=Ks, dual_weights=self.dual_coef_[i_f],
+                    deltas=self.deltas_[i_f], split=split,
+                    n_targets_batch=n_targets_batch, intercept=intercept_i)
+            Y_hat_sum = pred_i if Y_hat_sum is None else (Y_hat_sum + pred_i)
+
+        return Y_hat_sum / float(self.n_splits_)
+
+    @force_cpu_backend
+    def predict(self, X, split=False):
+        """Predict on new samples by averaging the ``n_splits_`` outer models.
+
+        Requires ``solver_params={'return_weights': 'dual'}`` during ``fit``.
+        """
+        return self._predict_ensemble(X, split=split, include_intercept=True)
+
+    @force_cpu_backend
+    def score(self, X, y, split=False):
+        """Score ensemble of outer-fold models on new data ``(X, y)``."""
+        y_pred = self._predict_ensemble(
+            X, split=split, include_intercept=not split)
+        target_ndim = 1 if self._ravel_y_ else 2
+        y_true = check_array(y, dtype=self.dtype_, ndim=target_ndim)
+        score_func = r2_score_split if split else r2_score
+        if self.fit_intercept and split:
+            b0_mean = get_backend().to_gpu(
+                self.intercept_, device=getattr(y_true, "device", None)
+            ).mean(0)
+            y_true = y_true - b0_mean
+        if self._ravel_y_:
+            return score_func(y_true[:, None], y_pred[..., None])[..., 0]
+        return score_func(y_true, y_pred)
+
+    @force_cpu_backend
+    def get_primal_coef(self, Xs_fit):
+        """Return per-outer-fold primal coefficients for linear kernels."""
+        check_is_fitted(self, attributes=["deltas_", "test_scores_"])
+        if not hasattr(self, "dual_coef_"):
+            raise ValueError(
+                "Outer-fold dual weights were not stored during fit. "
+                "Set solver_params={'return_weights': 'dual'}."
+            )
+        if self.kernels != "precomputed" or Xs_fit is None:
+            raise ValueError(
+                "get_primal_coef requires precomputed kernels and `Xs_fit`."
+            )
+        backend = get_backend()
+        primal_per_kernel = []
+        for k_b, X_fit in enumerate(Xs_fit):
+            X_fit_cpu = backend.to_cpu(X_fit)
+            per_fold = []
+            for i_f in range(self.n_splits_):
+                dw = (
+                    self.dual_coef_[i_f][:, None]
+                    if self._ravel_y_ else self.dual_coef_[i_f]
+                )
+                d_k = (
+                    self.deltas_[i_f, k_b][None]
+                    if self._ravel_y_ else self.deltas_[i_f, k_b]
+                )
+                exp_d = backend.to_cpu(backend.exp(d_k))
+                w_p = (X_fit_cpu.T @ backend.to_cpu(dw)) * exp_d[None, :]
+                if self._ravel_y_:
+                    w_p = w_p[:, 0]
+                per_fold.append(w_p)
+            primal_per_kernel.append(backend.stack(per_fold))
+        return primal_per_kernel
 
 
 def _to_cpu(X):

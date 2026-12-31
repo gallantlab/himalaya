@@ -1,0 +1,2581 @@
+import numbers
+import os
+import warnings
+from functools import partial
+
+import numpy as np
+from sklearn.model_selection import check_cv as check_cv_sklearn
+
+from ..backend import get_backend
+from ..backend._utils import _array_itemsize, _dtype_to_str
+from ..progress_bar import bar
+from ..scoring import l2_neg_loss, r2_score, r2_score_split
+from ..validation import check_cv, check_random_state
+from ._random_search import (
+    _CAUCHY_SVD_COST_RATIO,
+    _CAUCHY_SVD_MIN_ALPHAS,
+    _CAUCHY_SVD_MIN_RANK,
+    _CAUCHY_SVD_SKINNY_GEMM_WEIGHT,
+    _CPU_MAX_OPERATOR_BYTES,
+    _GPU_MAX_OPERATOR_BYTES,
+    _NEUMANN_THRESHOLD_FACTOR,
+    _PSD_ROUNDOFF_EPS_FACTOR,
+    _UNDERREGULARIZED_SCORE,
+    _select_best_alphas,
+    generate_dirichlet_samples,
+)
+from ._solvers import (
+    _default_gpu_refit_batch,
+    _demean_finite_columns,
+    _eigh_from_svd,
+    _make_cholesky_workspace,
+)
+
+# Condition-number threshold above which float32 M = alpha * (K + alpha * I)^-1
+# loses top-eigenspace weights underneath float32 GEMM roundoff. Alphas above
+# this condition number promote M formation and (m, m) Schur solves to float64
+# while reusing the single float32 eigendecomposition of K.
+_FLOAT32_STABILIZE_KAPPA = 1e6
+
+# Working-memory targets for batched Schur tile width selection.
+_NESTED_CPU_PAIR_WORK_BYTES = 64 * 1024 ** 2
+_NESTED_GPU_PAIR_WORK_BYTES = 256 * 1024 ** 2
+_NESTED_DEFAULT_TILE = 1024
+_NESTED_MIN_TILE = 64
+
+
+def _check_nested_cv_splits(cv, Y, groups=None):
+    """Validate and extract disjoint outer/inner folds for nested LORO CV.
+
+    Closed-form and shared-pair nested cross-validation require ``V >= 3``
+    mutually disjoint test folds ``F_0, ..., F_{V-1}`` such that for each outer
+    fold ``i``, its training set is ``{0, ..., n_samples - 1} \\ F_i``.
+    """
+    n_samples = Y.shape[0]
+    if groups is not None:
+        cv_obj = check_cv_sklearn(cv)
+        raw_splits = list(cv_obj.split(Y, Y, groups=groups))
+    else:
+        cv_obj = check_cv(cv, Y)
+        raw_splits = list(cv_obj.split(Y))
+
+    n_splits = len(raw_splits)
+    if n_splits < 3:
+        raise ValueError(
+            f"Nested cross-validation requires at least 3 folds, got "
+            f"{n_splits}."
+        )
+
+    folds = []
+    trains = []
+    seen_test = np.zeros(n_samples, dtype=bool)
+    all_idx_mask = np.zeros(n_samples, dtype=bool)
+
+    for train, test in raw_splits:
+        train_np = np.asarray(train, dtype=np.int64)
+        test_np = np.asarray(test, dtype=np.int64)
+        if train_np.ndim != 1 or test_np.ndim != 1:
+            raise ValueError("CV split indices must be 1D integer arrays.")
+        if len(test_np) == 0 or len(train_np) == 0:
+            raise ValueError(
+                "Empty train or test set. Check that `cv` is correctly "
+                "defined."
+            )
+        if (train_np.min() < 0 or test_np.min() < 0
+                or train_np.max() >= n_samples or test_np.max() >= n_samples):
+            raise ValueError("Indices in cv exceed number of samples.")
+
+        if len(train_np) + len(test_np) != n_samples:
+            raise ValueError(
+                "Nested cross-validation requires each outer training and "
+                "test split to partition all samples (e.g. KFold, GroupKFold, "
+                "LeaveOneGroupOut, or PredefinedSplit)."
+            )
+        all_idx_mask[:] = False
+        all_idx_mask[train_np] = True
+        if np.any(all_idx_mask[test_np]):
+            raise ValueError(
+                "Train and test indices overlap in `cv` split."
+            )
+        all_idx_mask[test_np] = True
+        if not np.all(all_idx_mask):
+            raise ValueError(
+                "Nested cross-validation requires each split's train and test "
+                "sets to cover all samples without duplicates."
+            )
+        if np.any(seen_test[test_np]):
+            raise ValueError(
+                "Nested cross-validation requires mutually disjoint outer "
+                "test folds."
+            )
+        seen_test[test_np] = True
+        folds.append(test_np)
+        trains.append(train_np)
+
+    return folds, trains
+
+
+def _is_contiguous_range(idx_np):
+    """Return slice if idx_np is a contiguous ascending range, else None."""
+    if len(idx_np) == 0:
+        return None
+    start = int(idx_np[0])
+    stop = start + len(idx_np)
+    if int(idx_np[-1]) == stop - 1 and (
+            len(idx_np) == 1 or bool(np.all(np.diff(idx_np) == 1))):
+        return slice(start, stop)
+    return None
+
+
+def _build_fold_layout(folds, trains, n_samples, device, Y_in_cpu, backend):
+    """Precompute index layout and optional zero-padded batched block map."""
+    n_splits = len(folds)
+    fold_sizes = np.array([len(f) for f in folds], dtype=np.int64)
+    m_max = int(fold_sizes.max())
+    n_active = int(fold_sizes.sum())
+    perm_np = np.concatenate(folds)
+
+    all_equal = bool(np.all(fold_sizes == m_max))
+    is_identity_equal = bool(
+        all_equal
+        and n_active == n_samples
+        and np.array_equal(perm_np, np.arange(n_samples))
+    )
+    use_padded_batch = bool(
+        n_splits * m_max <= max(2 * n_samples, n_samples + 256)
+    )
+
+    folds_dev = []
+    folds_y = []
+    trains_dev = []
+    for f_np, tr_np in zip(folds, trains):
+        sl = _is_contiguous_range(f_np)
+        if sl is not None:
+            folds_dev.append(sl)
+            folds_y.append(sl)
+        else:
+            f_dev = backend.to_gpu(f_np, device=device)
+            folds_dev.append(f_dev)
+            folds_y.append(f_np if Y_in_cpu else f_dev)
+
+        tr_sl = _is_contiguous_range(tr_np)
+        if tr_sl is not None:
+            trains_dev.append(tr_sl)
+        else:
+            trains_dev.append(backend.to_gpu(tr_np, device=device))
+
+    pairs_i_list = []
+    pairs_j_list = []
+    pair_counts = []
+    for i in range(n_splits - 1):
+        ki = n_splits - 1 - i
+        pair_counts.append(ki)
+        pairs_i_list.extend([i] * ki)
+        pairs_j_list.extend(range(i + 1, n_splits))
+
+    pairs_i_np = np.array(pairs_i_list, dtype=np.int64)
+    pairs_j_np = np.array(pairs_j_list, dtype=np.int64)
+    pair_offsets = np.concatenate([[0], np.cumsum(pair_counts)])
+    n_pairs = len(pairs_i_np)
+
+    layout = {
+        "n_splits": n_splits,
+        "folds_np": folds,
+        "trains_np": trains,
+        "folds_dev": folds_dev,
+        "folds_y": folds_y,
+        "trains_dev": trains_dev,
+        "fold_sizes": fold_sizes,
+        "m_max": m_max,
+        "n_active": n_active,
+        "perm_np": perm_np,
+        "all_equal": all_equal,
+        "is_identity_equal": is_identity_equal,
+        "use_padded_batch": use_padded_batch,
+        "pairs_i_np": pairs_i_np,
+        "pairs_j_np": pairs_j_np,
+        "pair_offsets": pair_offsets,
+        "n_pairs": n_pairs,
+    }
+
+    if use_padded_batch:
+        n_pad_total = n_splits * m_max
+        dst_chunks = [
+            i * m_max + np.arange(int(sz), dtype=np.int64)
+            for i, sz in enumerate(fold_sizes)
+        ]
+        dst_idx_np = np.concatenate(dst_chunks)
+        pad_mask = np.ones(n_pad_total, dtype=bool)
+        pad_mask[dst_idx_np] = False
+        pad_diag_np = np.flatnonzero(pad_mask)
+
+        layout["n_pad_total"] = n_pad_total
+        layout["dst_idx_np"] = dst_idx_np
+        layout["pad_diag_np"] = pad_diag_np
+        layout["perm_dev"] = backend.to_gpu(perm_np, device=device)
+        layout["dst_idx_dev"] = backend.to_gpu(dst_idx_np, device=device)
+        layout["pad_diag_dev"] = (
+            backend.to_gpu(pad_diag_np, device=device)
+            if len(pad_diag_np) > 0 else None
+        )
+        layout["v_arange_dev"] = backend.to_gpu(
+            np.arange(n_splits, dtype=np.int64), device=device)
+        layout["pairs_i_dev"] = backend.to_gpu(pairs_i_np, device=device)
+        layout["pairs_j_dev"] = backend.to_gpu(pairs_j_np, device=device)
+
+    return layout
+
+
+def _batched_spd_or_sym_inv(A, backend_name):
+    """Invert a 2D or 3D batch of symmetric matrices on the active tensor type.
+
+    Uses fast batched Cholesky inversion when positive definite and falls back
+    to general LU matrix inversion for indefinite kernels (e.g. sigmoid).
+    """
+    if backend_name == "numpy":
+        return np.linalg.inv(A)
+
+    if backend_name in ("torch", "torch_cuda"):
+        import torch
+        L, info = torch.linalg.cholesky_ex(A, check_errors=False)
+        if not bool(torch.any(info != 0)):
+            return torch.cholesky_inverse(L)
+        return torch.linalg.inv(A)
+
+    if backend_name == "torch_mps":
+        import torch
+        A_cpu = A.cpu()
+        L, info = torch.linalg.cholesky_ex(A_cpu, check_errors=False)
+        if not bool(torch.any(info != 0)):
+            inv_cpu = torch.cholesky_inverse(L)
+        else:
+            inv_cpu = torch.linalg.inv(A_cpu)
+        return inv_cpu.to(device=A.device)
+
+    if backend_name == "cupy":  # pragma: no cover
+        import cupy
+        return cupy.linalg.inv(A)
+
+    raise NotImplementedError(f"Unsupported backend {backend_name!r}.")
+
+
+def _to_float64_work(arr, backend):
+    """Promote array to float64 working tensor (on CPU if backend is MPS)."""
+    if backend.name == "numpy":
+        return np.asarray(arr, dtype=np.float64)
+    if backend.name in ("torch", "torch_cuda"):
+        import torch
+        return arr.to(dtype=torch.float64)
+    if backend.name == "torch_mps":
+        import torch
+        return arr.cpu().to(dtype=torch.float64)
+    if backend.name == "cupy":  # pragma: no cover
+        import cupy
+        return arr.astype(cupy.float64, copy=False)
+    raise NotImplementedError(f"Unsupported backend {backend.name!r}.")
+
+
+def _work_matmul(A, B, backend_name, out=None):
+    """Execute matmul on native or float64-promoted work tensors."""
+    if backend_name == "numpy":
+        return np.matmul(A, B, out=out)
+    if backend_name in ("torch", "torch_cuda", "torch_mps"):
+        import torch
+        if out is not None:
+            return torch.matmul(A, B, out=out)
+        return torch.matmul(A, B)
+    if backend_name == "cupy":  # pragma: no cover
+        import cupy
+        return cupy.matmul(A, B, out=out)
+    raise NotImplementedError(f"Unsupported backend {backend_name!r}.")
+
+
+def _ascontiguous_work(A, backend_name):
+    """Return contiguous view/copy of work tensor A."""
+    if backend_name == "numpy":
+        return np.ascontiguousarray(A)
+    if backend_name in ("torch", "torch_cuda", "torch_mps"):
+        return A.contiguous()
+    if backend_name == "cupy":  # pragma: no cover
+        import cupy
+        return cupy.ascontiguousarray(A)
+    return A
+
+
+def _empty_work_like(ref, shape, backend_name):
+    """Allocate uninitialized scratch tensor matching ref's device and dtype."""
+    if backend_name == "numpy":
+        return np.empty(shape, dtype=ref.dtype)
+    if backend_name in ("torch", "torch_cuda", "torch_mps"):
+        import torch
+        return torch.empty(shape, dtype=ref.dtype, device=ref.device)
+    if backend_name == "cupy":  # pragma: no cover
+        import cupy
+        return cupy.empty(shape, dtype=ref.dtype)
+    raise NotImplementedError(f"Unsupported backend {backend_name!r}.")
+
+
+def _zeros_work_like(ref, shape, backend_name):
+    """Allocate zeroed scratch tensor matching ref's device and dtype."""
+    if backend_name == "numpy":
+        return np.zeros(shape, dtype=ref.dtype)
+    if backend_name in ("torch", "torch_cuda", "torch_mps"):
+        import torch
+        return torch.zeros(shape, dtype=ref.dtype, device=ref.device)
+    if backend_name == "cupy":  # pragma: no cover
+        import cupy
+        return cupy.zeros(shape, dtype=ref.dtype)
+    raise NotImplementedError(f"Unsupported backend {backend_name!r}.")
+
+
+def _build_u_pad(U, layout, backend_name):
+    """Build fold-ordered (and optionally zero-padded) eigenvector matrix."""
+    if layout["is_identity_equal"]:
+        return U
+    n_samples = U.shape[1]
+    if layout["all_equal"] and layout["n_active"] == n_samples:
+        perm_idx = (
+            layout["perm_np"]
+            if backend_name == "numpy" or (
+                hasattr(U, "device") and U.device.type == "cpu")
+            else layout["perm_dev"]
+        )
+        return _ascontiguous_work(U[perm_idx], backend_name)
+
+    U_pad = _zeros_work_like(
+        U, (layout["n_pad_total"], n_samples), backend_name)
+    on_cpu = backend_name == "numpy" or (
+        hasattr(U, "device") and U.device.type == "cpu")
+    perm_idx = layout["perm_np"] if on_cpu else layout["perm_dev"]
+    dst_idx = layout["dst_idx_np"] if on_cpu else layout["dst_idx_dev"]
+    U_pad[dst_idx] = U[perm_idx]
+    return U_pad
+
+
+def _diagonalize_kernel(K, diagonalize_method, eps, backend):
+    """Diagonalize full kernel K and certify PSD roundoff vs indefiniteness."""
+    if diagonalize_method == "svd":
+        ev, U = _eigh_from_svd(K)
+    else:
+        ev, U = backend.eigh(K)
+
+    ev_np = np.asarray(backend.to_numpy(ev), dtype=np.float64)
+    max_ev = float(np.max(np.abs(ev_np))) if len(ev_np) > 0 else 0.0
+    min_ev = float(ev_np[0]) if len(ev_np) > 0 else 0.0
+    psd_tol = _PSD_ROUNDOFF_EPS_FACTOR * eps * max_ev
+
+    too_small_thresh = None
+    if min_ev < 0.0:
+        if min_ev >= -psd_tol:
+            ev = backend.clip(ev, 0, None)
+            ev_np = np.clip(ev_np, 0.0, None)
+        else:
+            too_small_thresh = -2.0 * min_ev
+
+    return ev, ev_np, U, too_small_thresh
+
+
+def _try_compress_residual_filters(d_mat_64, u_norms_64, n_alphas_sub, rank,
+                                   tau, ref_tensor, backend):
+    """Compress D[a, r] = alpha_a / (alpha_a + ev_r) via Cauchy-SVD."""
+    if n_alphas_sub < _CAUCHY_SVD_MIN_ALPHAS or rank < _CAUCHY_SVD_MIN_RANK:
+        return None
+    WC = d_mat_64 * u_norms_64[None, :]
+    if not np.all(np.isfinite(WC)):
+        return None
+    r_norms = np.linalg.norm(WC, axis=1, keepdims=True)
+    if r_norms.max() == 0.0:
+        return None
+    r_safe = np.where(r_norms > 0.0, r_norms, 1.0)
+    try:
+        Uw, sw, Vtw = np.linalg.svd(WC / r_safe, full_matrices=False)
+    except np.linalg.LinAlgError:
+        return None
+
+    k = int((sw > tau * sw[0]).sum())
+    skinny_cost = k * (rank + _CAUCHY_SVD_SKINNY_GEMM_WEIGHT * n_alphas_sub)
+    if k == 0 or skinny_cost >= _CAUCHY_SVD_COST_RATIO * n_alphas_sub * rank:
+        return None
+
+    u_safe = np.where(u_norms_64 > 0.0, u_norms_64, 1.0)
+    L_np = r_norms * (Uw[:, :k] * sw[:k])
+    B_np = Vtw[:k, :] / u_safe[None, :]
+    L_op = backend.asarray_like(L_np, ref_tensor)
+    B_op = backend.asarray_like(B_np, ref_tensor)
+    return L_op, B_op, k
+
+
+def _build_schur_spec_from_M_pad(M_pad, layout, backend_name):
+    """Precompute 2x2 block-Schur inverse operators from M_pad."""
+    V = layout["n_splits"]
+    m = layout["m_max"]
+    on_cpu = backend_name == "numpy" or (
+        hasattr(M_pad, "device") and M_pad.device.type == "cpu")
+
+    pad_diag = (
+        layout["pad_diag_np"] if on_cpu else layout["pad_diag_dev"]
+    )
+    if len(layout["pad_diag_np"]) > 0:
+        M_pad[pad_diag, pad_diag] = 1.0
+
+    if backend_name in ("torch", "torch_cuda", "torch_mps"):
+        M_blk = M_pad.reshape(V, m, V, m).permute(0, 2, 1, 3)
+    else:
+        M_blk = np.transpose(
+            M_pad.reshape(V, m, V, m), (0, 2, 1, 3)
+        ) if backend_name == "numpy" else M_pad.reshape(
+            V, m, V, m).transpose(0, 2, 1, 3)
+
+    v_idx = np.arange(V, dtype=np.int64) if on_cpu else layout["v_arange_dev"]
+    pi_idx = layout["pairs_i_np"] if on_cpu else layout["pairs_i_dev"]
+    pj_idx = layout["pairs_j_np"] if on_cpu else layout["pairs_j_dev"]
+
+    M_ii = _ascontiguous_work(M_blk[v_idx, v_idx], backend_name)
+    M_ii_inv = _batched_spd_or_sym_inv(M_ii, backend_name)
+
+    M_ji = _ascontiguous_work(M_blk[pj_idx, pi_idx], backend_name)
+    if backend_name in ("torch", "torch_cuda", "torch_mps"):
+        M_ij = M_ji.transpose(-1, -2)
+    else:
+        M_ij = M_ji.transpose(0, 2, 1)
+
+    A_all = _work_matmul(M_ii_inv[pi_idx], M_ij, backend_name)
+    S_all = M_ii[pj_idx] - _work_matmul(M_ji, A_all, backend_name)
+    S_inv_all = _batched_spd_or_sym_inv(S_all, backend_name)
+
+    M_below_list = [
+        _ascontiguous_work(
+            M_pad[(i + 1) * m:V * m, i * m:(i + 1) * m], backend_name)
+        for i in range(V - 1)
+    ]
+    return M_ii_inv, M_below_list, S_inv_all, A_all
+
+
+def _build_unpadded_pair_specs(M_full, layout, backend_name):
+    """Fallback pair inverses for highly unbalanced fold sizes."""
+    V = layout["n_splits"]
+    folds_np = layout["folds_np"]
+    on_cpu = backend_name == "numpy" or (
+        hasattr(M_full, "device") and M_full.device.type == "cpu")
+    folds_idx = folds_np if on_cpu else layout["folds_dev"]
+
+    M_ii_inv_list = []
+    for i in range(V):
+        fi = folds_idx[i]
+        M_ii = M_full[fi, fi] if isinstance(fi, slice) else M_full[fi][:, fi]
+        M_ii_inv_list.append(_batched_spd_or_sym_inv(M_ii, backend_name))
+
+    pair_specs = []
+    for i in range(V - 1):
+        fi = folds_idx[i]
+        for j in range(i + 1, V):
+            fj = folds_idx[j]
+            if isinstance(fj, slice) and isinstance(fi, slice):
+                M_ji = M_full[fj, fi]
+            elif isinstance(fj, slice):
+                M_ji = M_full[fj][:, fi]
+            elif isinstance(fi, slice):
+                M_ji = M_full[fj, fi]
+            else:
+                M_ji = M_full[fj][:, fi]
+            M_ji = _ascontiguous_work(M_ji, backend_name)
+            M_ij = M_ji.T
+            M_jj = (
+                M_full[fj, fj] if isinstance(fj, slice) else M_full[fj][:, fj]
+            )
+            A_ij = _work_matmul(M_ii_inv_list[i], M_ij, backend_name)
+            S_ji = M_jj - _work_matmul(M_ji, A_ij, backend_name)
+            S_inv = _batched_spd_or_sym_inv(S_ji, backend_name)
+            pair_specs.append((i, j, M_ji, S_inv, A_ij))
+    return M_ii_inv_list, pair_specs
+
+
+def _compute_nested_tile_size(n_targets, n_targets_batch, n_pairs, m_max,
+                              max_e_rows, itemsize, on_gpu):
+    """Choose cache/VRAM-friendly target tile width for batched Schur solves."""
+    max_batch = min(n_targets, n_targets_batch)
+    itemsize = max(1, int(itemsize))
+    pair_work = (
+        _NESTED_GPU_PAIR_WORK_BYTES if on_gpu else _NESTED_CPU_PAIR_WORK_BYTES
+    )
+    max_op = _GPU_MAX_OPERATOR_BYTES if on_gpu else _CPU_MAX_OPERATOR_BYTES
+
+    # 3 scratch buffers (T_buf, Rj_buf, Ri_buf) of shape (n_pairs, m_max, w)
+    rows_pair = max(1, 3 * int(n_pairs) * int(m_max))
+    by_pair_cache = max(_NESTED_MIN_TILE, (pair_work // itemsize) // rows_pair)
+    by_e_cap = max(1, (max_op // itemsize) // max(1, int(max_e_rows)))
+    ideal = min(_NESTED_DEFAULT_TILE, by_e_cap)
+    width = max(min(ideal, by_pair_cache), min(_NESTED_MIN_TILE, by_e_cap))
+    if (not on_gpu and max_batch >= _NESTED_DEFAULT_TILE
+            and by_e_cap >= _NESTED_DEFAULT_TILE):
+        # Keep 3D matmul slices wide enough for multi-threaded BLAS on CPU.
+        width = max(width, _NESTED_DEFAULT_TILE)
+    return min(max_batch, width)
+
+
+def _accumulate_pair_scores(
+        Rj_buf, Ri_buf, T_Y_folds, a_out_idx, col_slice, layout, is_l2, is_r2,
+        conservative, score_func, l2_scale_j, l2_scale_i, r2_inv_var_j,
+        r2_inv_var_i, r2_mask_j, r2_mask_i, scores_mean_acc, inner_scores_tile,
+        inner_pos_j_for_i, inner_pos_i_for_j, device, backend):
+    """Convert pair residuals Rj^{(-ij)}, Ri^{(-ij)} into inner CV scores."""
+    V = layout["n_splits"]
+    pair_offsets = layout["pair_offsets"]
+    fold_sizes = layout["fold_sizes"]
+
+    if not (is_l2 or is_r2):
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", category=UserWarning)
+            for p_idx in range(layout["n_pairs"]):
+                i = int(layout["pairs_i_np"][p_idx])
+                j = int(layout["pairs_j_np"][p_idx])
+                ni = int(fold_sizes[i])
+                nj = int(fold_sizes[j])
+                Yj = T_Y_folds[j]
+                Yi = T_Y_folds[i]
+                Rj_sub = backend.asarray(
+                    Rj_buf[p_idx, :nj], dtype=Yj.dtype, device=device)
+                Ri_sub = backend.asarray(
+                    Ri_buf[p_idx, :ni], dtype=Yi.dtype, device=device)
+                sc_j = score_func(Yj, Yj - Rj_sub)
+                sc_i = score_func(Yi, Yi - Ri_sub)
+                if conservative:
+                    inner_scores_tile[
+                        i, inner_pos_j_for_i[p_idx], a_out_idx] = sc_j
+                    inner_scores_tile[
+                        j, inner_pos_i_for_j[p_idx], a_out_idx] = sc_i
+                else:
+                    scores_mean_acc[i, a_out_idx, col_slice] += (
+                        sc_j / (V - 1))
+                    scores_mean_acc[j, a_out_idx, col_slice] += (
+                        sc_i / (V - 1))
+        return
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        Rj_sq = Rj_buf * Rj_buf
+        Ri_sq = Ri_buf * Ri_buf
+        sse_j = Rj_sq.sum(1)
+        sse_i = Ri_sq.sum(1)
+        tot = sse_j.sum() + sse_i.sum()
+
+    if hasattr(tot, "item"):
+        tot_val = float(tot.item())
+    else:
+        tot_val = float(tot)
+
+    if not np.isfinite(tot_val):
+        # Overflow/NaN fallback through score_func's _check_finite handling.
+        _accumulate_pair_scores(
+            Rj_buf=Rj_buf, Ri_buf=Ri_buf, T_Y_folds=T_Y_folds,
+            a_out_idx=a_out_idx, col_slice=col_slice, layout=layout,
+            is_l2=False, is_r2=False, conservative=conservative,
+            score_func=score_func, l2_scale_j=None, l2_scale_i=None,
+            r2_inv_var_j=None, r2_inv_var_i=None, r2_mask_j=None,
+            r2_mask_i=None, scores_mean_acc=scores_mean_acc,
+            inner_scores_tile=inner_scores_tile,
+            inner_pos_j_for_i=inner_pos_j_for_i,
+            inner_pos_i_for_j=inner_pos_i_for_j,
+            device=device, backend=backend)
+        return
+
+    sse_j_dev = backend.asarray(
+        sse_j, dtype=scores_mean_acc.dtype, device=device)
+    sse_i_dev = backend.asarray(
+        sse_i, dtype=scores_mean_acc.dtype, device=device)
+
+    if is_l2:
+        if conservative:
+            sc_j_all = sse_j_dev * (l2_scale_j * (V - 1))
+            sc_i_all = sse_i_dev * (l2_scale_i * (V - 1))
+        else:
+            sc_j_all = sse_j_dev * l2_scale_j
+            sc_i_all = sse_i_dev * l2_scale_i
+    else:
+        inv_vm1 = 1.0 if conservative else (1.0 / (V - 1))
+        sc_j_all = ((1.0 - sse_j_dev * r2_inv_var_j)
+                    * r2_mask_j * inv_vm1)
+        sc_i_all = ((1.0 - sse_i_dev * r2_inv_var_i)
+                    * r2_mask_i * inv_vm1)
+
+    if conservative:
+        for p_idx in range(layout["n_pairs"]):
+            i = int(layout["pairs_i_np"][p_idx])
+            j = int(layout["pairs_j_np"][p_idx])
+            inner_scores_tile[
+                i, inner_pos_j_for_i[p_idx], a_out_idx] = sc_j_all[p_idx]
+            inner_scores_tile[
+                j, inner_pos_i_for_j[p_idx], a_out_idx] = sc_i_all[p_idx]
+    else:
+        for i in range(V - 1):
+            p0 = int(pair_offsets[i])
+            p1 = int(pair_offsets[i + 1])
+            scores_mean_acc[i, a_out_idx, col_slice] += sc_j_all[p0:p1].sum(0)
+            scores_mean_acc[i + 1:, a_out_idx, col_slice] += sc_i_all[p0:p1]
+
+
+def _slice_y_rows(Y, row_idx, col_slice, device, backend):
+    """Extract (len(row_idx), width) target block onto device."""
+    if isinstance(row_idx, slice):
+        sub = Y[row_idx, col_slice]
+    elif col_slice.start == 0 and col_slice.stop >= Y.shape[1]:
+        sub = Y[row_idx]
+    else:
+        sub = Y[:, col_slice][row_idx]
+    return backend.to_gpu(sub, device=device)
+
+
+def solve_multiple_kernel_ridge_nested_cv(
+        Ks, Y, n_iter=100, concentration=[0.1, 1.0], alphas=1.0,
+        score_func=l2_neg_loss, cv=5, groups=None, fit_intercept=False,
+        return_predictions=False, split=False, outer_score_func=None,
+        return_weights=None, Xs=None, local_alpha=True, jitter_alphas=False,
+        random_state=None, n_targets_batch=None, n_targets_batch_refit=None,
+        n_alphas_batch=None, progress_bar=True, Ks_in_cpu=False,
+        conservative=False, Y_in_cpu=False, diagonalize_method="auto",
+        return_alphas=False):
+    """Solve nested leave-one-fold-out cross-validation for multiple-kernel
+    ridge regression in closed form.
+
+    Uses the block-Woodbury / Schur-complement identity of Cao & Stringer
+    (2026) together with symmetric inner/outer fold pair sharing of Schuler &
+    Hines (2026). Each hyperparameter candidate ``gamma`` requires only a
+    single decomposition of the full ``(n_samples, n_samples)`` kernel instead
+    of ``V * (V - 1)`` inner-fold decompositions, while producing results
+    numerically identical to running ``MultipleKernelRidgeCV`` inside an outer
+    cross-validation loop.
+
+    Parameters
+    ----------
+    Ks : array of shape (n_kernels, n_samples, n_samples)
+        Input kernels across all runs/folds. To match standard nested
+        cross-validation without leakage across run boundaries, temporal delays
+        and per-run feature demeaning/scaling should be applied within each run
+        before building ``Ks``.
+    Y : array of shape (n_samples, n_targets)
+        Target data across all runs/folds.
+    n_iter : int, or array of shape (n_iter, n_kernels)
+        Number of kernel weights combinations to search.
+        If an array is given, the solver uses it as the list of kernel weights
+        to try, instead of sampling from a Dirichlet distribution.
+    concentration : float, or list of float
+        Concentration parameters of the Dirichlet distribution.
+        If a list, iteratively cycle through the list.
+        Not used if ``n_iter`` is an array.
+    alphas : float or array of shape (n_alphas, )
+        Range of ridge regularization parameters.
+    score_func : callable, default=l2_neg_loss
+        Scoring function used in the inner cross-validation loop to select
+        hyperparameters for each outer fold.
+    cv : int or scikit-learn splitter, default=5
+        Cross-validation splitter defining the ``V >= 3`` outer folds (which
+        are also reused as inner leave-one-fold-out splits). Must partition
+        samples into non-overlapping test folds whose complement is the
+        training set (e.g. ``KFold``, ``GroupKFold``, ``LeaveOneGroupOut``, or
+        ``PredefinedSplit``).
+    groups : array-like of shape (n_samples, ) or None, default=None
+        Group/run labels for the samples, passed to ``cv.split(Y, Y, groups)``
+        when using group-based splitters such as ``LeaveOneGroupOut()``.
+    fit_intercept : bool, default=False
+        Whether to fit an unpenalized intercept on each fold's training set
+        (equivalent to centering kernels with ``KernelCenterer`` and targets on
+        each training split).
+    return_predictions : bool, default=False
+        If True, also return the assembled out-of-fold outer test predictions
+        across all outer folds.
+    split : bool, default=False
+        If True, decompose outer test predictions and outer test scores across
+        individual kernels (e.g. for split :math:`R^2` via ``r2_score_split``).
+    outer_score_func : callable or None, default=None
+        Scoring function used to evaluate outer test folds. If None, defaults
+        to ``r2_score_split`` when ``split=True`` and ``r2_score`` when
+        ``split=False``.
+    return_weights : None, 'primal', or 'dual', default=None
+        Whether to compute and return the outer-fold regression weights trained
+        on each outer fold's training set at its selected hyperparameters.
+        Always stored on CPU memory.
+    Xs : list of arrays of shape (n_samples, n_features_k) or None
+        Feature matrices for each kernel, required if
+        ``return_weights == 'primal'``.
+    local_alpha : bool, default=True
+        If True, alphas and kernel weights are selected per target; if False,
+        shared across all targets within each outer fold.
+    jitter_alphas : bool, default=False
+        If True, ``alphas`` range is slightly jittered for each ``gamma``
+        (using the same deterministic jitter across outer folds).
+    random_state : int, RandomState, or None, default=None
+        Random generator seed for Dirichlet sampling and ``jitter_alphas``.
+    n_targets_batch : int or None, default=None
+        Target batch size during cross-validation scoring.
+    n_targets_batch_refit : int or None, default=None
+        Target batch size when computing outer-fold weights and split
+        predictions.
+    n_alphas_batch : int or None, default=None
+        Alpha batch size during cross-validation scoring.
+    progress_bar : bool, default=True
+        If True, display a progress bar over ``gamma`` candidates.
+    Ks_in_cpu : bool, default=False
+        If True, keep ``Ks`` in CPU memory to limit GPU memory usage.
+    conservative : bool, default=False
+        If True, select the largest ``alpha`` within one inner-fold standard
+        deviation of the best inner CV score.
+    Y_in_cpu : bool, default=False
+        If True, keep ``Y`` in CPU memory to limit GPU memory usage.
+    diagonalize_method : str in {"auto", "eigh", "svd", "cholesky"}
+        Method used to diagonalize or factorize the full kernel ``K``.
+        ``"auto"`` uses ``"eigh"`` (or Cholesky when faster on CUDA with few
+        alphas). ``"svd"`` is slower but more robust on ill-conditioned GPU
+        matrices.
+    return_alphas : bool, default=False
+        If True, also return ``best_alphas`` of shape ``(n_splits, n_targets)``.
+
+    Returns
+    -------
+    deltas : array of shape (n_splits, n_kernels, n_targets)
+        Selected log kernel weights ``log(gamma / alpha)`` per outer fold and
+        target.
+    test_scores : array of shape (n_splits, n_targets) or \
+            (n_splits, n_kernels, n_targets)
+        Outer test scores per outer fold (split across kernels if
+        ``split=True``).
+    cv_scores : array of shape (n_splits, n_iter, n_targets)
+        Inner cross-validation scores per outer fold and candidate iteration,
+        maximized over ``alphas``. Always stored on CPU memory.
+    predictions : array of shape (n_samples, n_targets) or \
+            (n_kernels, n_samples, n_targets)
+        Out-of-fold outer test predictions. Only returned if
+        ``return_predictions=True``.
+    outer_weights : array or None
+        Outer-fold weights on CPU memory, of shape
+        ``(n_splits, n_samples, n_targets)`` if ``return_weights == 'dual'``
+        (with zeros on each fold's held-out test samples) or
+        ``(n_splits, n_features, n_targets)`` if ``return_weights == 'primal'``.
+        Only returned if ``return_weights is not None``.
+    best_alphas : array of shape (n_splits, n_targets)
+        Selected regularization parameter ``alpha`` per outer fold and target.
+        Only returned if ``return_alphas=True``.
+    intercept : array of shape (n_splits, n_targets)
+        Outer-fold intercepts on CPU memory. Only returned if
+        ``fit_intercept=True``.
+    """
+    backend = get_backend()
+    if outer_score_func is None:
+        outer_score_func = r2_score_split if split else r2_score
+
+    n_kernels = len(Ks)
+    if isinstance(n_iter, int):
+        gammas = generate_dirichlet_samples(
+            n_samples=n_iter, n_kernels=n_kernels,
+            concentration=concentration, random_state=random_state)
+        gammas[0] = 1.0 / n_kernels
+    elif hasattr(n_iter, "ndim") and n_iter.ndim == 2:
+        gammas = n_iter
+        if gammas.shape[1] != Ks.shape[0]:
+            raise ValueError(
+                f"n_iter has {gammas.shape[1]} columns, expected {Ks.shape[0]}."
+            )
+    else:
+        raise ValueError("Unknown parameter n_iter=%r." % (n_iter, ))
+
+    if diagonalize_method not in ("auto", "eigh", "svd", "cholesky"):
+        raise ValueError("Unknown method=%r." % (diagonalize_method, ))
+
+    if return_weights not in (None, "primal", "dual"):
+        raise ValueError(
+            "Unknown parameter return_weights=%r." % (return_weights, ))
+    if return_weights == "primal" and Xs is None:
+        raise ValueError("Xs is needed to compute the primal weights.")
+    if fit_intercept and return_weights == "primal":
+        raise NotImplementedError(
+            'Computing the intercept with return_weights="primal" is not '
+            'implemented. Use fit_intercept=False or return_weights="dual".'
+        )
+    if conservative and not local_alpha:
+        raise NotImplementedError(
+            "conservative=True is not implemented with local_alpha=False."
+        )
+
+    dtype = Ks.dtype
+    gammas = backend.copy(backend.asarray(gammas, dtype=dtype))
+    dtype = gammas.dtype
+    dtype_str = _dtype_to_str(dtype)
+    eps = float(np.finfo(dtype_str).eps)
+    min_normal = backend.asarray_like(np.finfo(dtype_str).tiny, gammas)
+    small_nonnegative = (gammas >= 0) & (gammas < min_normal)
+    gammas[small_nonnegative] = min_normal
+
+    device = getattr(gammas, "device", None)
+    Y = backend.asarray(Y, dtype=dtype, device="cpu" if Y_in_cpu else device)
+
+    if (isinstance(alphas, numbers.Number)
+            or getattr(alphas, "ndim", None) == 0):
+        alphas = backend.ones_like(gammas, shape=(1, )) * alphas
+    else:
+        alphas = backend.asarray_like(alphas, gammas)
+
+    gammas, alphas, Xs = backend.check_arrays(gammas, alphas, Xs)
+    Ks = backend.asarray(
+        Ks, dtype=dtype, device="cpu" if Ks_in_cpu else device)
+
+    if Ks.shape[1] != Y.shape[0] or Ks.shape[1] != Ks.shape[2]:
+        raise ValueError(
+            "Ks must have shape (n_kernels, n_samples, n_samples) matching Y."
+        )
+
+    n_samples, n_targets = Y.shape
+    if n_targets_batch is None:
+        n_targets_batch = n_targets
+    if n_targets_batch_refit is None:
+        if backend.is_in_gpu(gammas):
+            n_targets_batch_refit = _default_gpu_refit_batch(
+                n_targets_batch, n_samples, _array_itemsize(gammas))
+        else:
+            n_targets_batch_refit = n_targets_batch
+    if n_alphas_batch is None:
+        n_alphas_batch = len(alphas)
+
+    folds, trains = _check_nested_cv_splits(cv, Y, groups=groups)
+    layout = _build_fold_layout(
+        folds, trains, n_samples, device, Y_in_cpu, backend)
+    V = layout["n_splits"]
+
+    if jitter_alphas:
+        random_generator = check_random_state(random_state)
+        given_alphas = backend.copy(alphas)
+
+    best_gammas = backend.full_like(
+        gammas, fill_value=1.0 / n_kernels, shape=(V, n_kernels, n_targets))
+    best_alphas = backend.ones_like(gammas, shape=(V, n_targets))
+    cv_scores = backend.zeros_like(
+        gammas, shape=(V, len(gammas), n_targets), device="cpu")
+    current_best_scores = backend.full_like(
+        gammas, fill_value=-backend.inf, shape=(V, n_targets))
+    best_gamma_indices = np.full((V, n_targets), -1, dtype=np.int64)
+
+    outer_weights = None
+    if return_weights == "primal":
+        n_features = sum(X_k.shape[1] for X_k in Xs)
+        outer_weights = backend.zeros_like(
+            gammas, shape=(V, n_features, n_targets), device="cpu")
+    elif return_weights == "dual":
+        outer_weights = backend.zeros_like(
+            gammas, shape=(V, n_samples, n_targets), device="cpu")
+
+    need_post_weights = bool(split or return_weights is not None)
+    pred_device = "cpu" if Y_in_cpu else device
+
+    # When neither split predictions nor outer weights are requested, capture
+    # outer test predictions Y_i - R_i^{(-i)} directly during the candidate
+    # loop using the already-computed eigendecomposition and M_ii^-1 blocks.
+    oof_joint = None
+    if not need_post_weights:
+        oof_joint = backend.full_like(
+            gammas, fill_value=backend.nan, shape=(n_samples, n_targets),
+            device=pred_device)
+
+    intercept = (
+        backend.zeros_like(gammas, shape=(V, n_targets), device="cpu")
+        if fit_intercept else None
+    )
+
+    if os.environ.get("HIMALAYA_SKIP_FIT", default=False):
+        warnings.warn("Skip fit because HIMALAYA_SKIP_FIT=True.")
+        gammas = gammas[:0]
+        if outer_weights is not None:
+            outer_weights += (
+                (backend.arange(n_targets)[None, None, :] + 1) / n_targets
+            )
+        if oof_joint is not None:
+            oof_joint[:] = 0
+
+    Ks_flat = Ks.reshape(n_kernels, n_samples * n_samples)
+    is_float32 = dtype_str == "float32"
+    is_l2 = score_func is l2_neg_loss
+    is_r2 = score_func is r2_score
+    on_gpu = backend.is_in_gpu(gammas)
+    itemsize = _array_itemsize(gammas)
+
+    # Precompute L2 / inner-fold index tables independent of targets.
+    pairs_i_np = layout["pairs_i_np"]
+    pairs_j_np = layout["pairs_j_np"]
+    fold_sizes = layout["fold_sizes"]
+    l2_scale_j_full = backend.asarray_like(
+        -1.0 / (fold_sizes[pairs_j_np].astype(np.float64) * (V - 1)),
+        gammas)[:, None]
+    l2_scale_i_full = backend.asarray_like(
+        -1.0 / (fold_sizes[pairs_i_np].astype(np.float64) * (V - 1)),
+        gammas)[:, None]
+
+    inner_pos_j_for_i = np.array(
+        [j - 1 if j > i else j for i, j in zip(pairs_i_np, pairs_j_np)],
+        dtype=np.int64,
+    )
+    inner_pos_i_for_j = np.array(
+        [i if i < j else i - 1 for i, j in zip(pairs_i_np, pairs_j_np)],
+        dtype=np.int64,
+    )
+
+    ones_n = (
+        backend.ones_like(gammas, shape=(n_samples, 1))
+        if fit_intercept else None
+    )
+
+    # Accumulate mean inner CV scores in float64 where supported so averaging
+    # over (V - 1) inner folds matches backend.mean_float64.
+    acc_dtype = (
+        backend.float32 if backend.name == "torch_mps" else backend.float64
+    )
+    scores_mean_acc = backend.zeros_like(
+        gammas, shape=(V, len(alphas), n_targets), dtype=acc_dtype)
+
+    alphas_np = np.asarray(backend.to_numpy(alphas), dtype=np.float64)
+
+    def _compute_weighted_kernel(gamma_vec):
+        if Ks_in_cpu:
+            K_mat = backend.matmul(
+                backend.to_cpu(gamma_vec), Ks_flat).reshape(
+                    n_samples, n_samples)
+            return backend.to_gpu(K_mat, device=device)
+        return backend.matmul(gamma_vec, Ks_flat).reshape(
+            n_samples, n_samples)
+
+    ###########################################################################
+    # Main loop over hyperparameter candidates (gammas)
+    for ii, gamma in enumerate(
+            bar(gammas, "%d random sampling with nested cv" % len(gammas),
+                use_it=progress_bar)):
+
+        K = _compute_weighted_kernel(gamma)
+
+        if jitter_alphas:
+            noise = backend.asarray_like(random_generator.rand(), alphas)
+            alphas = given_alphas * (10 ** (noise - 0.5))
+            alphas_np = np.asarray(backend.to_numpy(alphas), dtype=np.float64)
+
+        scores_mean_acc[:, :, :] = 0
+        n_alphas_cur = len(alphas_np)
+
+        # Optional Cholesky path when explicitly requested on positive alphas.
+        used_cholesky = False
+        chol_M_list = None
+        if (diagonalize_method == "cholesky"
+                and np.all(np.isfinite(alphas_np))
+                and np.all(alphas_np > 0)):
+            ws = _make_cholesky_workspace(K, backend)
+            if ws is not None and ws["check_psd"](
+                    K, 0.5 * float(np.min(alphas_np))):
+                eye_n = backend.eye(n_samples, dtype=dtype)
+                eye_n = backend.to_gpu(eye_n, device=device)
+                chol_M_list = []
+                chol_ok = True
+                for alpha_val in alphas_np:
+                    ws["reset"]()
+                    ws["factor"](K, float(alpha_val))
+                    if not ws["succeeded"]():
+                        chol_ok = False
+                        break
+                    M_a = ws["solve"](eye_n * float(alpha_val))
+                    chol_M_list.append(M_a)
+                del eye_n
+                ws = None
+                if chol_ok:
+                    used_cholesky = True
+                else:
+                    chol_M_list = None
+
+        if not used_cholesky:
+            ev, ev_np, U, too_small_thresh = _diagonalize_kernel(
+                K,
+                "eigh" if diagonalize_method in ("auto", "cholesky")
+                else diagonalize_method,
+                eps,
+                backend,
+            )
+            s_K = float(np.linalg.norm(ev_np))
+            del K
+        else:
+            ev = ev_np = U = None
+            too_small_thresh = None
+            s_K = float(backend.to_numpy(backend.norm(K)))
+            del K
+
+        # Classify alphas into under-regularized, asymptotic zero-order,
+        # float64-stabilized (when float32 kappa > 1e6), and fast native.
+        under_mask = np.zeros(n_alphas_cur, dtype=bool)
+        if (too_small_thresh is not None
+                or not np.all(np.isfinite(alphas_np))
+                or np.any(alphas_np <= 0)):
+            if too_small_thresh is not None:
+                under_mask |= alphas_np < too_small_thresh
+            under_mask |= (~np.isfinite(alphas_np)) | (alphas_np <= 0)
+
+        zero_order_thresh = (
+            _NEUMANN_THRESHOLD_FACTOR * s_K / eps if s_K > 0.0 else np.inf
+        )
+        zero_mask = (~under_mask) & (alphas_np >= zero_order_thresh)
+
+        stab64_mask = np.zeros(n_alphas_cur, dtype=bool)
+        if is_float32 and not used_cholesky and len(ev_np) > 0:
+            max_ev = float(np.max(ev_np))
+            min_ev_pos = float(max(0.0, np.min(ev_np)))
+            rem = (~under_mask) & (~zero_mask)
+            if np.any(rem):
+                a_rem = alphas_np[rem]
+                kappa_rem = (a_rem + max_ev) / (a_rem + min_ev_pos)
+                stab64_mask[rem] = kappa_rem > _FLOAT32_STABILIZE_KAPPA
+
+        native_mask = (~under_mask) & (~zero_mask) & (~stab64_mask)
+
+        if np.any(under_mask):
+            under_dev = backend.asarray(
+                np.flatnonzero(under_mask), device=device)
+            scores_mean_acc[:, under_dev, :] = _UNDERREGULARIZED_SCORE
+
+        # Precompute Schur operators for native and float64-stabilized alphas.
+        u1 = (backend.matmul(U.T, ones_n)[:, 0]
+              if (fit_intercept and not used_cholesky) else None)
+        U_pad = (
+            _build_u_pad(U, layout, backend.name)
+            if (not used_cholesky and layout["use_padded_batch"]
+                and np.any(native_mask))
+            else None
+        )
+
+        U_64 = u1_64 = U_pad_64 = None
+        if np.any(stab64_mask):
+            U_64 = _to_float64_work(U, backend)
+            u1_64 = (
+                _to_float64_work(u1, backend) if fit_intercept else None
+            )
+            if layout["use_padded_batch"]:
+                U_pad_64 = _build_u_pad(U_64, layout, backend.name)
+
+        # Store per-alpha single-fold outer operator info for fast joint OOF
+        # capture when this gamma wins for some (fold, target) pairs.
+        outer_fold_M_ii_inv = [None] * n_alphas_cur
+        outer_fold_m1 = [None] * n_alphas_cur
+        outer_fold_denom = [None] * n_alphas_cur
+
+        def _make_M_and_spec(a_idx, use_f64):
+            alpha_f = float(alphas_np[a_idx])
+            if used_cholesky:
+                M_mat = chol_M_list[a_idx]
+                if fit_intercept:
+                    m1_vec = backend.matmul(M_mat, ones_n)
+                    denom = float(
+                        backend.to_numpy(backend.sum(m1_vec)).item())
+                    M_mat = M_mat - backend.matmul(m1_vec, m1_vec.T) / denom
+                    outer_fold_m1[a_idx] = m1_vec[:, 0]
+                    outer_fold_denom[a_idx] = denom
+                if layout["use_padded_batch"]:
+                    if layout["is_identity_equal"]:
+                        M_pad = M_mat
+                    else:
+                        M_pad = _zeros_work_like(
+                            M_mat,
+                            (layout["n_pad_total"], layout["n_pad_total"]),
+                            backend.name,
+                        )
+                        p_idx = layout["perm_dev"]
+                        d_idx = layout["dst_idx_dev"]
+                        M_sub = M_mat[p_idx][:, p_idx]
+                        M_pad[d_idx[:, None], d_idx[None, :]] = M_sub
+                    spec = _build_schur_spec_from_M_pad(
+                        M_pad, layout, backend.name)
+                    outer_fold_M_ii_inv[a_idx] = spec[0]
+                    return ("padded", spec, M_mat)
+                spec = _build_unpadded_pair_specs(M_mat, layout, backend.name)
+                outer_fold_M_ii_inv[a_idx] = spec[0]
+                return ("unpadded", spec, M_mat)
+
+            if use_f64:
+                d_vec = alpha_f / (alpha_f + ev_np)
+                if backend.name in ("torch", "torch_cuda", "torch_mps"):
+                    import torch
+                    d_w = torch.as_tensor(
+                        d_vec, dtype=torch.float64, device=U_64.device)
+                elif backend.name == "cupy":  # pragma: no cover
+                    import cupy
+                    d_w = cupy.asarray(d_vec, dtype=cupy.float64)
+                else:
+                    d_w = d_vec
+
+                if layout["use_padded_batch"]:
+                    M_pad = _work_matmul(
+                        U_pad_64 * d_w, U_pad_64.T, backend.name)
+                    if fit_intercept:
+                        m1_pad = _work_matmul(
+                            U_pad_64, (d_w * u1_64)[:, None], backend.name)
+                        m1_full = _work_matmul(
+                            U_64, (d_w * u1_64)[:, None], backend.name)
+                        denom = float(
+                            _to_numpy_scalar((d_w * (u1_64 ** 2)).sum()))
+                        M_pad = M_pad - _work_matmul(
+                            m1_pad, m1_pad.T, backend.name) / denom
+                        outer_fold_m1[a_idx] = m1_full[:, 0]
+                        outer_fold_denom[a_idx] = denom
+                    spec = _build_schur_spec_from_M_pad(
+                        M_pad, layout, backend.name)
+                    outer_fold_M_ii_inv[a_idx] = spec[0]
+                    return ("padded_f64", spec, d_w)
+
+                M_full = _work_matmul(U_64 * d_w, U_64.T, backend.name)
+                if fit_intercept:
+                    m1_full = _work_matmul(
+                        U_64, (d_w * u1_64)[:, None], backend.name)
+                    denom = float(
+                        _to_numpy_scalar((d_w * (u1_64 ** 2)).sum()))
+                    M_full = M_full - _work_matmul(
+                        m1_full, m1_full.T, backend.name) / denom
+                    outer_fold_m1[a_idx] = m1_full[:, 0]
+                    outer_fold_denom[a_idx] = denom
+                spec = _build_unpadded_pair_specs(M_full, layout, backend.name)
+                outer_fold_M_ii_inv[a_idx] = spec[0]
+                return ("unpadded_f64", spec, d_w)
+
+            a_dev = alphas[a_idx]
+            d_w = a_dev / (a_dev + ev)
+            if layout["use_padded_batch"]:
+                M_pad = backend.matmul(U_pad * d_w, U_pad.T)
+                if fit_intercept:
+                    m1_pad = backend.matmul(
+                        U_pad, (d_w * u1)[:, None])
+                    m1_full = backend.matmul(U, (d_w * u1)[:, None])
+                    denom = float(
+                        backend.to_numpy((d_w * (u1 ** 2)).sum()).item())
+                    M_pad = M_pad - backend.matmul(m1_pad, m1_pad.T) / denom
+                    outer_fold_m1[a_idx] = m1_full[:, 0]
+                    outer_fold_denom[a_idx] = denom
+                spec = _build_schur_spec_from_M_pad(
+                    M_pad, layout, backend.name)
+                outer_fold_M_ii_inv[a_idx] = spec[0]
+                return ("padded", spec, d_w)
+
+            M_full = backend.matmul(U * d_w, U.T)
+            if fit_intercept:
+                m1_full = backend.matmul(U, (d_w * u1)[:, None])
+                denom = float(
+                    backend.to_numpy((d_w * (u1 ** 2)).sum()).item())
+                M_full = M_full - backend.matmul(m1_full, m1_full.T) / denom
+                outer_fold_m1[a_idx] = m1_full[:, 0]
+                outer_fold_denom[a_idx] = denom
+            spec = _build_unpadded_pair_specs(M_full, layout, backend.name)
+            outer_fold_M_ii_inv[a_idx] = spec[0]
+            return ("unpadded", spec, d_w)
+
+        native_indices = np.flatnonzero(native_mask)
+        stab64_indices = np.flatnonzero(stab64_mask)
+        zero_indices = np.flatnonzero(zero_mask)
+
+        # Process targets in outer batches (n_targets_batch), and cache-sized
+        # inner tiles inside each batch.
+        max_ca_native = min(len(native_indices), n_alphas_batch)
+        max_e_rows = max(
+            1, max_ca_native * (
+                layout["n_pad_total"] if layout["use_padded_batch"]
+                else n_samples
+            )
+        )
+        tile_size = _compute_nested_tile_size(
+            n_targets=n_targets, n_targets_batch=n_targets_batch,
+            n_pairs=layout["n_pairs"], m_max=layout["m_max"],
+            max_e_rows=max_e_rows, itemsize=itemsize, on_gpu=on_gpu)
+
+        # Stream over alpha batches so operator storage stays bounded by
+        # n_alphas_batch even for very large alpha grids.
+        native_batches = []
+        for b0 in range(0, len(native_indices), n_alphas_batch):
+            sub_idx = native_indices[b0:b0 + n_alphas_batch]
+            specs_sub = [_make_M_and_spec(int(a), False) for a in sub_idx]
+            native_batches.append((sub_idx, specs_sub))
+
+        stab64_specs = [
+            (int(a), _make_M_and_spec(int(a), True)) for a in stab64_indices
+        ]
+
+        # Preallocate reusable tile scratch buffers once per candidate.
+        m_max = layout["m_max"]
+        n_pairs = layout["n_pairs"]
+        if layout["use_padded_batch"] and len(native_indices) > 0:
+            R_single_buf = _empty_work_like(
+                gammas, (V, m_max, tile_size), backend.name)
+            T_buf = _empty_work_like(
+                gammas, (n_pairs, m_max, tile_size), backend.name)
+            Rj_buf = _empty_work_like(
+                gammas, (n_pairs, m_max, tile_size), backend.name)
+            Ri_buf = _empty_work_like(
+                gammas, (n_pairs, m_max, tile_size), backend.name)
+        else:
+            R_single_buf = T_buf = Rj_buf = Ri_buf = None
+
+        if layout["use_padded_batch"] and len(stab64_specs) > 0:
+            ref64 = stab64_specs[0][1][1][0]
+            R_single_64 = _empty_work_like(
+                ref64, (V, m_max, tile_size), backend.name)
+            T_buf_64 = _empty_work_like(
+                ref64, (n_pairs, m_max, tile_size), backend.name)
+            Rj_buf_64 = _empty_work_like(
+                ref64, (n_pairs, m_max, tile_size), backend.name)
+            Ri_buf_64 = _empty_work_like(
+                ref64, (n_pairs, m_max, tile_size), backend.name)
+        else:
+            R_single_64 = T_buf_64 = Rj_buf_64 = Ri_buf_64 = None
+
+        inner_scores_tile = (
+            backend.zeros_like(
+                gammas, shape=(V, V - 1, n_alphas_cur, tile_size))
+            if conservative else None
+        )
+
+        # Keep first-batch UtY if single batch so OOF update reuses it directly
+        cached_UtY_full = None
+
+        for start in range(0, n_targets, n_targets_batch):
+            stop = min(start + n_targets_batch, n_targets)
+            batch_slice = slice(start, stop)
+            Y_batch = backend.to_gpu(Y[:, batch_slice], device=device)
+            UtY_batch = (
+                backend.matmul(U.T, Y_batch) if not used_cholesky else None
+            )
+            if start == 0 and stop == n_targets:
+                cached_UtY_full = UtY_batch
+
+            UtY_batch_64 = (
+                _to_float64_work(UtY_batch, backend)
+                if len(stab64_specs) > 0 else None
+            )
+
+            # Optional Cauchy-SVD compression per native alpha batch.
+            compressed_batches = []
+            if (not used_cholesky and not fit_intercept
+                    and layout["use_padded_batch"]
+                    and len(native_batches) > 0):
+                u_norms_64 = np.asarray(
+                    backend.to_numpy(backend.norm(UtY_batch, axis=1)),
+                    dtype=np.float64,
+                )
+                for sub_idx, specs_sub in native_batches:
+                    d_mat_64 = (
+                        alphas_np[sub_idx, None]
+                        / (alphas_np[sub_idx, None] + ev_np[None, :])
+                    )
+                    factor = _try_compress_residual_filters(
+                        d_mat_64, u_norms_64, len(sub_idx), n_samples, eps,
+                        U_pad, backend)
+                    if factor is not None:
+                        L_op, B_op, k_op = factor
+                        U_basis = (
+                            B_op[:, None, :] * U_pad[None, :, :]
+                        ).reshape(k_op * layout["n_pad_total"], n_samples)
+                        compressed_batches.append(
+                            (sub_idx, specs_sub, (L_op, U_basis, k_op)))
+                    else:
+                        compressed_batches.append((sub_idx, specs_sub, None))
+            else:
+                for sub_idx, specs_sub in native_batches:
+                    compressed_batches.append((sub_idx, specs_sub, None))
+
+            max_k = max(
+                (fac[2] for _, _, fac in compressed_batches if fac is not None),
+                default=0,
+            )
+            Z_Basis_buf = (
+                _empty_work_like(
+                    gammas,
+                    (max_k * layout["n_pad_total"], tile_size),
+                    backend.name,
+                )
+                if max_k > 0 else None
+            )
+            E_all_buf = (
+                _empty_work_like(
+                    gammas,
+                    (max_ca_native, layout["n_pad_total"] * tile_size),
+                    backend.name,
+                )
+                if max_k > 0 else None
+            )
+
+            batch_width = stop - start
+            for t0 in range(0, batch_width, tile_size):
+                t1 = min(t0 + tile_size, batch_width)
+                w = t1 - t0
+                col_slice = slice(start + t0, start + t1)
+                Y_tile = Y_batch[:, t0:t1]
+                T_Y_folds = [
+                    _slice_y_rows(
+                        Y_batch, f_dev, slice(t0, t1), device, backend)
+                    for f_dev in layout["folds_dev"]
+                ]
+
+                if conservative:
+                    t_tile = inner_scores_tile[:, :, :, :w]
+                    t_tile[:, :, :, :] = 0
+                    if np.any(under_mask):
+                        t_tile[:, :, under_dev, :] = _UNDERREGULARIZED_SCORE
+                else:
+                    t_tile = None
+
+                # Precompute per-fold variance for R^2 if needed.
+                if is_r2 or len(zero_indices) > 0:
+                    fold_vars = []
+                    for Y_f in T_Y_folds:
+                        Yf_c = Y_f - Y_f.mean(0)
+                        fold_vars.append((Yf_c * Yf_c).sum(0))
+                    fold_vars_st = backend.stack(fold_vars)
+                    fold_vars_acc = backend.asarray(
+                        fold_vars_st, dtype=scores_mean_acc.dtype,
+                        device=device)
+                else:
+                    fold_vars_acc = None
+
+                if is_r2:
+                    zero_v = fold_vars_acc == 0
+                    nz_v = backend.asarray(~zero_v, dtype=scores_mean_acc.dtype)
+                    safe_v = fold_vars_acc + backend.asarray(
+                        zero_v, dtype=scores_mean_acc.dtype)
+                    inv_v = 1.0 / safe_v
+                    pj_dev = (
+                        pairs_j_np if backend.name == "numpy"
+                        else backend.to_gpu(pairs_j_np, device=device)
+                    )
+                    pi_dev = (
+                        pairs_i_np if backend.name == "numpy"
+                        else backend.to_gpu(pairs_i_np, device=device)
+                    )
+                    r2_inv_var_j = inv_v[pj_dev]
+                    r2_inv_var_i = inv_v[pi_dev]
+                    r2_mask_j = nz_v[pj_dev]
+                    r2_mask_i = nz_v[pi_dev]
+                else:
+                    r2_inv_var_j = r2_inv_var_i = None
+                    r2_mask_j = r2_mask_i = None
+
+                # 1. Zero-order asymptotic alphas (M = I -> R_S = Y_S).
+                if len(zero_indices) > 0:
+                    if fit_intercept:
+                        # With intercept, asymptotic alpha predicts training
+                        # mean Y_T.mean(0) on held-out folds.
+                        y_tot_sum = Y_tile.sum(0)
+                        f_sums = backend.stack([Yf.sum(0) for Yf in T_Y_folds])
+                        for p_idx in range(n_pairs):
+                            i_p = int(pairs_i_np[p_idx])
+                            j_p = int(pairs_j_np[p_idx])
+                            n_tr_p = float(
+                                n_samples - fold_sizes[i_p] - fold_sizes[j_p])
+                            mean_tr = (
+                                y_tot_sum - f_sums[i_p] - f_sums[j_p]
+                            ) / n_tr_p
+                            Rj_z = T_Y_folds[j_p] - mean_tr[None, :]
+                            Ri_z = T_Y_folds[i_p] - mean_tr[None, :]
+                            if is_l2:
+                                sc_j = -(Rj_z * Rj_z).mean(0)
+                                sc_i = -(Ri_z * Ri_z).mean(0)
+                            elif is_r2:
+                                sc_j = (
+                                    (1.0 - (Rj_z * Rj_z).sum(0)
+                                     * inv_v[j_p]) * nz_v[j_p]
+                                )
+                                sc_i = (
+                                    (1.0 - (Ri_z * Ri_z).sum(0)
+                                     * inv_v[i_p]) * nz_v[i_p]
+                                )
+                            else:
+                                pred_j = T_Y_folds[j_p] - Rj_z
+                                pred_i = T_Y_folds[i_p] - Ri_z
+                                sc_j = score_func(T_Y_folds[j_p], pred_j)
+                                sc_i = score_func(T_Y_folds[i_p], pred_i)
+                            for a_z in zero_indices:
+                                if conservative:
+                                    t_tile[
+                                        i_p, inner_pos_j_for_i[p_idx], int(a_z)
+                                    ] = sc_j
+                                    t_tile[
+                                        j_p, inner_pos_i_for_j[p_idx], int(a_z)
+                                    ] = sc_i
+                                else:
+                                    scores_mean_acc[
+                                        i_p, int(a_z), col_slice
+                                    ] += sc_j / (V - 1)
+                                    scores_mean_acc[
+                                        j_p, int(a_z), col_slice
+                                    ] += sc_i / (V - 1)
+                    else:
+                        # Zero prediction Y_hat = 0 -> R_v = Y_v for all pairs.
+                        fold_sc = []
+                        for v_idx, Y_f in enumerate(T_Y_folds):
+                            if is_l2:
+                                fold_sc.append(
+                                    backend.asarray(
+                                        -(Y_f * Y_f).mean(0),
+                                        dtype=scores_mean_acc.dtype,
+                                        device=device,
+                                    )
+                                )
+                            elif is_r2:
+                                sse_f = backend.asarray(
+                                    (Y_f * Y_f).sum(0),
+                                    dtype=scores_mean_acc.dtype,
+                                    device=device,
+                                )
+                                fold_sc.append(
+                                    (1.0 - sse_f * inv_v[v_idx]) * nz_v[v_idx]
+                                )
+                            else:
+                                zeros_f = backend.zeros_like(Y_f)
+                                fold_sc.append(
+                                    backend.asarray(
+                                        score_func(Y_f, zeros_f),
+                                        dtype=scores_mean_acc.dtype,
+                                        device=device,
+                                    )
+                                )
+                        fold_sc_st = backend.stack(fold_sc)
+                        sum_all_sc = fold_sc_st.sum(0)
+                        for a_z in zero_indices:
+                            if conservative:
+                                for i_f in range(V):
+                                    others = [
+                                        fold_sc_st[j_f]
+                                        for j_f in range(V) if j_f != i_f
+                                    ]
+                                    t_tile[i_f, :, int(a_z), :] = (
+                                        backend.stack(others)
+                                    )
+                            else:
+                                scores_mean_acc[:, int(a_z), col_slice] = (
+                                    (sum_all_sc[None, :] - fold_sc_st)
+                                    / (V - 1)
+                                )
+
+                # Helper to run batched or unpadded Schur solve for one alpha.
+                def _run_padded_alpha(E_pad_3d, spec, R_s, T_b, Rj_b, Ri_b,
+                                      a_idx, w_name):
+                    M_ii_inv, M_below_list, S_inv_all, A_all = spec
+                    r_s = R_s[:, :, :w]
+                    t_b = T_b[:, :, :w]
+                    rj_b = Rj_b[:, :, :w]
+                    ri_b = Ri_b[:, :, :w]
+
+                    _work_matmul(M_ii_inv, E_pad_3d, w_name, out=r_s)
+                    pair_off = layout["pair_offsets"]
+                    for i_r in range(V - 1):
+                        p0 = int(pair_off[i_r])
+                        p1 = int(pair_off[i_r + 1])
+                        ki = p1 - p0
+                        t_2d = t_b[p0:p1].reshape(ki * m_max, w)
+                        _work_matmul(
+                            M_below_list[i_r], r_s[i_r], w_name, out=t_2d)
+                        t_b[p0:p1] *= -1
+                        t_b[p0:p1] += E_pad_3d[i_r + 1:]
+
+                    _work_matmul(S_inv_all, t_b, w_name, out=rj_b)
+                    _work_matmul(A_all, rj_b, w_name, out=ri_b)
+                    for i_r in range(V - 1):
+                        p0 = int(pair_off[i_r])
+                        p1 = int(pair_off[i_r + 1])
+                        ri_b[p0:p1] *= -1
+                        ri_b[p0:p1] += r_s[i_r][None]
+
+                    _accumulate_pair_scores(
+                        Rj_buf=rj_b, Ri_buf=ri_b, T_Y_folds=T_Y_folds,
+                        a_out_idx=a_idx, col_slice=col_slice, layout=layout,
+                        is_l2=is_l2, is_r2=is_r2, conservative=conservative,
+                        score_func=score_func, l2_scale_j=l2_scale_j_full,
+                        l2_scale_i=l2_scale_i_full, r2_inv_var_j=r2_inv_var_j,
+                        r2_inv_var_i=r2_inv_var_i, r2_mask_j=r2_mask_j,
+                        r2_mask_i=r2_mask_i, scores_mean_acc=scores_mean_acc,
+                        inner_scores_tile=t_tile,
+                        inner_pos_j_for_i=inner_pos_j_for_i,
+                        inner_pos_i_for_j=inner_pos_i_for_j,
+                        device=device, backend=backend)
+
+                def _run_unpadded_alpha(E_full, spec, a_idx, w_name):
+                    M_ii_inv_list, pair_specs = spec
+                    on_cpu_w = w_name == "numpy" or (
+                        hasattr(E_full, "device")
+                        and E_full.device.type == "cpu"
+                    )
+                    f_idx = (
+                        layout["folds_np"] if on_cpu_w
+                        else layout["folds_dev"]
+                    )
+                    E_folds = [E_full[fi] for fi in f_idx]
+                    R_s_list = [
+                        _work_matmul(M_ii_inv_list[i_f], E_folds[i_f], w_name)
+                        for i_f in range(V)
+                    ]
+                    for p_idx, (i_f, j_f, M_ji, S_inv, A_ij) in enumerate(
+                            pair_specs):
+                        T_ji = E_folds[j_f] - _work_matmul(
+                            M_ji, R_s_list[i_f], w_name)
+                        Rj = _work_matmul(S_inv, T_ji, w_name)
+                        Ri = R_s_list[i_f] - _work_matmul(A_ij, Rj, w_name)
+                        Yj = T_Y_folds[j_f]
+                        Yi = T_Y_folds[i_f]
+                        if is_l2:
+                            sse_j = backend.asarray(
+                                (Rj * Rj).sum(0),
+                                dtype=scores_mean_acc.dtype, device=device)
+                            sse_i = backend.asarray(
+                                (Ri * Ri).sum(0),
+                                dtype=scores_mean_acc.dtype, device=device)
+                            sc_j = -sse_j / float(fold_sizes[j_f])
+                            sc_i = -sse_i / float(fold_sizes[i_f])
+                        elif is_r2:
+                            sse_j = backend.asarray(
+                                (Rj * Rj).sum(0),
+                                dtype=scores_mean_acc.dtype, device=device)
+                            sse_i = backend.asarray(
+                                (Ri * Ri).sum(0),
+                                dtype=scores_mean_acc.dtype, device=device)
+                            sc_j = (1.0 - sse_j * inv_v[j_f]) * nz_v[j_f]
+                            sc_i = (1.0 - sse_i * inv_v[i_f]) * nz_v[i_f]
+                        else:
+                            Rj_d = backend.asarray(
+                                Rj, dtype=Yj.dtype, device=device)
+                            Ri_d = backend.asarray(
+                                Ri, dtype=Yi.dtype, device=device)
+                            with warnings.catch_warnings():
+                                warnings.filterwarnings(
+                                    "ignore", category=UserWarning)
+                                sc_j = score_func(Yj, Yj - Rj_d)
+                                sc_i = score_func(Yi, Yi - Ri_d)
+                        if conservative:
+                            t_tile[
+                                i_f, inner_pos_j_for_i[p_idx], a_idx
+                            ] = sc_j
+                            t_tile[
+                                j_f, inner_pos_i_for_j[p_idx], a_idx
+                            ] = sc_i
+                        else:
+                            scores_mean_acc[i_f, a_idx, col_slice] += (
+                                sc_j / (V - 1)
+                            )
+                            scores_mean_acc[j_f, a_idx, col_slice] += (
+                                sc_i / (V - 1)
+                            )
+
+                # 2. Native-precision active alphas (with Cauchy-SVD when beneficial)
+                UtY_tile = (
+                    UtY_batch[:, t0:t1] if UtY_batch is not None else None
+                )
+                for sub_idx, specs_sub, factor in compressed_batches:
+                    if factor is not None:
+                        L_op, U_basis, k_op = factor
+                        n_pad = layout["n_pad_total"]
+                        z_b = Z_Basis_buf[:k_op * n_pad, :w]
+                        _work_matmul(U_basis, UtY_tile, backend.name, out=z_b)
+                        ca = len(sub_idx)
+                        e_b = E_all_buf[:ca, :n_pad * w]
+                        _work_matmul(
+                            L_op, z_b.reshape(k_op, n_pad * w),
+                            backend.name, out=e_b)
+                        E_4d = e_b.reshape(ca, V, m_max, w)
+                        for j_a, a_idx in enumerate(sub_idx):
+                            _, spec, _ = specs_sub[j_a]
+                            _run_padded_alpha(
+                                E_4d[j_a], spec, R_single_buf, T_buf,
+                                Rj_buf, Ri_buf, int(a_idx), backend.name)
+                    else:
+                        for j_a, a_idx in enumerate(sub_idx):
+                            mode, spec, d_or_M = specs_sub[j_a]
+                            a_int = int(a_idx)
+                            if used_cholesky:
+                                E_full = backend.matmul(d_or_M, Y_tile)
+                                if mode == "padded":
+                                    if layout["is_identity_equal"]:
+                                        E_pad = E_full.reshape(V, m_max, w)
+                                    else:
+                                        E_pad_2d = _zeros_work_like(
+                                            E_full,
+                                            (layout["n_pad_total"], w),
+                                            backend.name,
+                                        )
+                                        E_pad_2d[layout["dst_idx_dev"]] = (
+                                            E_full[layout["perm_dev"]]
+                                        )
+                                        E_pad = E_pad_2d.reshape(V, m_max, w)
+                                    _run_padded_alpha(
+                                        E_pad, spec, R_single_buf, T_buf,
+                                        Rj_buf, Ri_buf, a_int, backend.name)
+                                else:
+                                    _run_unpadded_alpha(
+                                        E_full, spec, a_int, backend.name)
+                            elif mode == "padded":
+                                coeff = d_or_M[:, None] * UtY_tile
+                                if fit_intercept:
+                                    c_int = (
+                                        (d_or_M * u1)[:, None].T @ UtY_tile
+                                    ) / outer_fold_denom[a_int]
+                                    coeff = (
+                                        coeff
+                                        - (d_or_M * u1)[:, None] * c_int
+                                    )
+                                E_pad = backend.matmul(
+                                    U_pad, coeff).reshape(V, m_max, w)
+                                _run_padded_alpha(
+                                    E_pad, spec, R_single_buf, T_buf,
+                                    Rj_buf, Ri_buf, a_int, backend.name)
+                            else:
+                                coeff = d_or_M[:, None] * UtY_tile
+                                if fit_intercept:
+                                    c_int = (
+                                        (d_or_M * u1)[:, None].T @ UtY_tile
+                                    ) / outer_fold_denom[a_int]
+                                    coeff = (
+                                        coeff
+                                        - (d_or_M * u1)[:, None] * c_int
+                                    )
+                                E_full = backend.matmul(U, coeff)
+                                _run_unpadded_alpha(
+                                    E_full, spec, a_int, backend.name)
+
+                # 3. Float64-stabilized ill-conditioned small alphas (float32 only)
+                if len(stab64_specs) > 0:
+                    UtY_tile_64 = UtY_batch_64[:, t0:t1]
+                    for a_int, (mode, spec, d_w64) in stab64_specs:
+                        coeff64 = d_w64[:, None] * UtY_tile_64
+                        if fit_intercept:
+                            du1 = (d_w64 * u1_64)[:, None]
+                            c_int = (
+                                _work_matmul(
+                                    du1.T, UtY_tile_64, backend.name)
+                                / outer_fold_denom[a_int]
+                            )
+                            coeff64 = coeff64 - du1 * c_int
+                        if mode == "padded_f64":
+                            E_pad64 = _work_matmul(
+                                U_pad_64, coeff64, backend.name
+                            ).reshape(V, m_max, w)
+                            _run_padded_alpha(
+                                E_pad64, spec, R_single_64, T_buf_64,
+                                Rj_buf_64, Ri_buf_64, a_int, backend.name)
+                        else:
+                            E_full64 = _work_matmul(
+                                U_64, coeff64, backend.name)
+                            _run_unpadded_alpha(
+                                E_full64, spec, a_int, backend.name)
+
+                # If conservative=True, finalize alpha selection for this tile
+                # while per-inner-fold scores are in t_tile.
+                if conservative:
+                    for i_f in range(V):
+                        _, best_sc_tile = _select_best_alphas(
+                            t_tile[i_f], alphas, local_alpha=True,
+                            conservative=True)
+                        # Store conservative-selected scores in slot 0 and
+                        # argmax via exact per-tile selection below.
+                        scores_mean_acc[i_f, :, col_slice] = (
+                            backend.mean_float64(t_tile[i_f], axis=0)
+                        )
+                        _update_conservative_tile(
+                            i_f, col_slice, t_tile[i_f], alphas, gamma, ii,
+                            eps, current_best_scores, best_gammas,
+                            best_alphas, best_gamma_indices, cv_scores,
+                            backend)
+
+            del Y_batch, UtY_batch, UtY_batch_64, compressed_batches
+
+        # Select best alpha per outer fold and update winning hyperparameters.
+        improved_per_fold = [None] * V
+        chosen_alpha_idx_per_fold = [None] * V
+
+        if not conservative:
+            scores_mean_cast = backend.asarray(scores_mean_acc, dtype=dtype)
+            slope = (backend.log(alphas) * 1e-10)[None, :, None]
+            scores_with_slope = scores_mean_cast + slope
+
+            if local_alpha:
+                alphas_argmax = backend.argmax(scores_with_slope, 1)
+                for i_f in range(V):
+                    best_sc_i = backend.apply_argmax(
+                        scores_with_slope[i_f], alphas_argmax[i_f], 0)
+                    cv_scores[i_f, ii, :] = backend.to_cpu(best_sc_i)
+                    mask_i = best_sc_i > current_best_scores[i_f] + eps
+                    if backend.any(mask_i):
+                        current_best_scores[i_f, mask_i] = best_sc_i[mask_i]
+                        best_gammas[i_f][:, mask_i] = gamma[:, None]
+                        best_alphas[i_f, mask_i] = (
+                            alphas[alphas_argmax[i_f, mask_i]]
+                        )
+                        mask_i_np = np.asarray(
+                            backend.to_numpy(mask_i), dtype=bool)
+                        best_gamma_indices[i_f, mask_i_np] = ii
+                        improved_per_fold[i_f] = np.flatnonzero(mask_i_np)
+                        chosen_alpha_idx_per_fold[i_f] = np.asarray(
+                            backend.to_numpy(alphas_argmax[i_f]),
+                            dtype=np.int64,
+                        )[improved_per_fold[i_f]]
+            else:
+                mean_over_targets = scores_with_slope.mean(2)
+                global_argmax = backend.argmax(mean_over_targets, 1)
+                for i_f in range(V):
+                    a_win = int(backend.to_numpy(global_argmax[i_f]).item())
+                    best_sc_i = scores_with_slope[i_f, a_win]
+                    cv_scores[i_f, ii, :] = backend.to_cpu(best_sc_i)
+                    if bool(best_sc_i.mean()
+                            > current_best_scores[i_f].mean() + eps):
+                        current_best_scores[i_f, :] = best_sc_i
+                        best_gammas[i_f, :, :] = gamma[:, None]
+                        best_alphas[i_f, :] = alphas[a_win]
+                        best_gamma_indices[i_f, :] = ii
+                        improved_per_fold[i_f] = np.arange(
+                            n_targets, dtype=np.int64)
+                        chosen_alpha_idx_per_fold[i_f] = np.full(
+                            n_targets, a_win, dtype=np.int64)
+        else:
+            # Populate improved_per_fold for any targets updated in this iter.
+            for i_f in range(V):
+                upd_cols = np.flatnonzero(best_gamma_indices[i_f] == ii)
+                if len(upd_cols) > 0:
+                    improved_per_fold[i_f] = upd_cols
+                    win_a = np.asarray(
+                        backend.to_numpy(best_alphas[i_f]), dtype=np.float64
+                    )[upd_cols]
+                    # Match selected alpha values back to index in alphas_np
+                    chosen_alpha_idx_per_fold[i_f] = np.argmin(
+                        np.abs(win_a[:, None] - alphas_np[None, :]), axis=1
+                    )
+
+        # Fast in-loop joint outer test prediction capture (zero extra eigh).
+        if not need_post_weights and any(
+                imp is not None for imp in improved_per_fold):
+            _capture_joint_oof_for_candidate(
+                improved_per_fold=improved_per_fold,
+                chosen_alpha_idx_per_fold=chosen_alpha_idx_per_fold,
+                alphas=alphas,
+                alphas_np=alphas_np,
+                under_mask=under_mask,
+                zero_mask=zero_mask,
+                stab64_mask=stab64_mask,
+                used_cholesky=used_cholesky,
+                chol_M_list=chol_M_list,
+                ev=ev,
+                ev_np=ev_np,
+                U=U,
+                U_64=U_64,
+                u1=u1,
+                u1_64=u1_64,
+                cached_UtY_full=cached_UtY_full,
+                outer_fold_M_ii_inv=outer_fold_M_ii_inv,
+                outer_fold_m1=outer_fold_m1,
+                outer_fold_denom=outer_fold_denom,
+                Y=Y,
+                oof_joint=oof_joint,
+                intercept=intercept,
+                fit_intercept=fit_intercept,
+                layout=layout,
+                n_targets_batch_refit=n_targets_batch_refit,
+                Y_in_cpu=Y_in_cpu,
+                device=device,
+                backend=backend,
+            )
+
+        ev = U = U_pad = U_64 = U_pad_64 = None
+        chol_M_list = cached_UtY_full = None
+        native_batches = stab64_specs = outer_fold_M_ii_inv = None
+
+    scores_mean_acc = None
+    # End of main loop
+    ###########################################################################
+
+    deltas = backend.log(best_gammas) - backend.log(best_alphas[:, None, :])
+
+    if not need_post_weights:
+        # Score joint out-of-fold predictions per outer fold.
+        test_scores = backend.zeros_like(gammas, shape=(V, n_targets))
+        for i_f in range(V):
+            f_y = layout["folds_y"][i_f]
+            for start in range(0, n_targets, n_targets_batch):
+                stop = min(start + n_targets_batch, n_targets)
+                b_sl = slice(start, stop)
+                Yi = _slice_y_rows(Y, f_y, b_sl, device, backend)
+                Yhat_i = _slice_y_rows(oof_joint, f_y, b_sl, device, backend)
+                test_scores[i_f, b_sl] = outer_score_func(Yi, Yhat_i)
+        predictions = oof_joint if return_predictions else None
+    else:
+        test_scores, predictions = _compute_post_loop_outer_outputs(
+            Ks=Ks,
+            Ks_flat=Ks_flat,
+            Ks_in_cpu=Ks_in_cpu,
+            Xs=Xs,
+            Y=Y,
+            Y_in_cpu=Y_in_cpu,
+            gammas=gammas,
+            best_gamma_indices=best_gamma_indices,
+            best_alphas=best_alphas,
+            deltas=deltas,
+            layout=layout,
+            fit_intercept=fit_intercept,
+            split=split,
+            return_predictions=return_predictions,
+            return_weights=return_weights,
+            outer_weights=outer_weights,
+            intercept=intercept,
+            outer_score_func=outer_score_func,
+            diagonalize_method=diagonalize_method,
+            n_targets_batch_refit=n_targets_batch_refit,
+            eps=eps,
+            is_float32=is_float32,
+            pred_device=pred_device,
+            device=device,
+            backend=backend,
+        )
+
+    results = [deltas, test_scores, cv_scores]
+    if return_predictions:
+        results.append(predictions)
+    if return_weights is not None:
+        results.append(outer_weights)
+    if return_alphas:
+        results.append(best_alphas)
+    if fit_intercept:
+        results.append(intercept)
+    return results
+
+
+def _to_numpy_scalar(val):
+    if hasattr(val, "detach"):
+        return val.detach().cpu().item()
+    if hasattr(val, "get"):
+        return float(val.get())
+    return float(np.asarray(val).item())
+
+
+def _update_conservative_tile(
+        i_f, col_slice, scores_fold_tile, alphas, gamma, ii, eps,
+        current_best_scores, best_gammas, best_alphas, best_gamma_indices,
+        cv_scores, backend):
+    """Select conservative alphas on one outer fold's target tile."""
+    alphas_argmax, cv_scores_sub = _select_best_alphas(
+        scores_fold_tile, alphas, local_alpha=True, conservative=True)
+    cv_scores[i_f, ii, col_slice] = backend.to_cpu(cv_scores_sub)
+    cur_best = current_best_scores[i_f, col_slice]
+    mask = cv_scores_sub > cur_best + eps
+    if backend.any(mask):
+        cur_best_upd = backend.copy(cur_best)
+        cur_best_upd[mask] = cv_scores_sub[mask]
+        current_best_scores[i_f, col_slice] = cur_best_upd
+
+        bg_sub = backend.copy(best_gammas[i_f, :, col_slice])
+        bg_sub[:, mask] = gamma[:, None]
+        best_gammas[i_f, :, col_slice] = bg_sub
+
+        ba_sub = backend.copy(best_alphas[i_f, col_slice])
+        ba_sub[mask] = alphas[alphas_argmax[mask]]
+        best_alphas[i_f, col_slice] = ba_sub
+
+        mask_np = np.asarray(backend.to_numpy(mask), dtype=bool)
+        best_gamma_indices[i_f, col_slice][mask_np] = ii
+
+
+def _capture_joint_oof_for_candidate(
+        improved_per_fold, chosen_alpha_idx_per_fold, alphas, alphas_np,
+        under_mask, zero_mask, stab64_mask, used_cholesky, chol_M_list,
+        ev, ev_np, U, U_64, u1, u1_64, cached_UtY_full, outer_fold_M_ii_inv,
+        outer_fold_m1, outer_fold_denom, Y, oof_joint, intercept,
+        fit_intercept, layout, n_targets_batch_refit, Y_in_cpu, device,
+        backend):
+    """Compute Y_i - R_i^{(-i)} for targets whose inner CV improved on gamma."""
+    V = layout["n_splits"]
+    n_samples = Y.shape[0]
+    fold_sizes = layout["fold_sizes"]
+
+    for i_f in range(V):
+        cols_all = improved_per_fold[i_f]
+        if cols_all is None or len(cols_all) == 0:
+            continue
+        a_idx_all = chosen_alpha_idx_per_fold[i_f]
+        ni = int(fold_sizes[i_f])
+        f_np = layout["folds_np"][i_f]
+        f_dev = layout["folds_dev"][i_f]
+        f_y = layout["folds_y"][i_f]
+
+        for b0 in range(0, len(cols_all), n_targets_batch_refit):
+            b1 = min(b0 + n_targets_batch_refit, len(cols_all))
+            cols_b = cols_all[b0:b1]
+            a_idx_b = a_idx_all[b0:b1]
+            cols_y = (
+                cols_b if Y_in_cpu else backend.to_gpu(cols_b, device=device)
+            )
+            Y_sub = backend.to_gpu(Y[:, cols_y], device=device)
+            Yi_sub = Y_sub[f_dev]
+            Yhat_i = backend.zeros_like(Yi_sub)
+            b0_out = (
+                backend.zeros_like(Yi_sub, shape=(len(cols_b), ), device="cpu")
+                if fit_intercept else None
+            )
+
+            UtY_sub = None
+            if not used_cholesky:
+                if cached_UtY_full is not None:
+                    cols_dev = backend.to_gpu(cols_b, device=device)
+                    UtY_sub = cached_UtY_full[:, cols_dev]
+                else:
+                    UtY_sub = backend.matmul(U.T, Y_sub)
+
+            for a_u in np.unique(a_idx_b):
+                a_int = int(a_u)
+                rel_np = np.flatnonzero(a_idx_b == a_int)
+                rel_dev = (
+                    rel_np if backend.name == "numpy"
+                    else backend.to_gpu(rel_np, device=device)
+                )
+                Yi_u = Yi_sub[:, rel_dev]
+
+                if under_mask[a_int]:
+                    Yhat_i[:, rel_dev] = 0
+                    continue
+
+                if zero_mask[a_int]:
+                    if fit_intercept:
+                        tr_dev = layout["trains_dev"][i_f]
+                        Ytr_mean = Y_sub[tr_dev][:, rel_dev].mean(0)
+                        Yhat_i[:, rel_dev] = Ytr_mean[None, :]
+                        b0_out[rel_np] = backend.to_cpu(Ytr_mean)
+                    else:
+                        Yhat_i[:, rel_dev] = 0
+                    continue
+
+                M_ii_inv_entry = outer_fold_M_ii_inv[a_int]
+                if layout["use_padded_batch"]:
+                    M_ii_inv = M_ii_inv_entry[i_f, :ni, :ni]
+                else:
+                    M_ii_inv = M_ii_inv_entry[i_f]
+
+                if used_cholesky:
+                    M_mat = chol_M_list[a_int]
+                    Y_u = Y_sub[:, rel_dev]
+                    if fit_intercept:
+                        m1_v = outer_fold_m1[a_int]
+                        denom = outer_fold_denom[a_int]
+                        E_i = (
+                            backend.matmul(M_mat[f_dev], Y_u)
+                            - m1_v[f_dev, None]
+                            * (backend.matmul(m1_v[None, :], Y_u) / denom)
+                        )
+                    else:
+                        E_i = backend.matmul(M_mat[f_dev], Y_u)
+                    R_i = backend.matmul(M_ii_inv, E_i)
+                    Yhat_i[:, rel_dev] = Yi_u - R_i
+                    if fit_intercept:
+                        b0_val = (
+                            backend.matmul(m1_v[None, :], Y_u)[0]
+                            - backend.matmul(m1_v[f_dev][None, :], R_i)[0]
+                        ) / denom
+                        b0_out[rel_np] = backend.to_cpu(b0_val)
+                elif stab64_mask[a_int]:
+                    alpha_f = float(alphas_np[a_int])
+                    d_vec = alpha_f / (alpha_f + ev_np)
+                    if backend.name in ("torch", "torch_cuda", "torch_mps"):
+                        import torch
+                        d_w = torch.as_tensor(
+                            d_vec, dtype=torch.float64, device=U_64.device)
+                    elif backend.name == "cupy":  # pragma: no cover
+                        import cupy
+                        d_w = cupy.asarray(d_vec, dtype=cupy.float64)
+                    else:
+                        d_w = d_vec
+                    on_cpu_64 = backend.name == "numpy" or (
+                        hasattr(U_64, "device") and U_64.device.type == "cpu")
+                    f_64 = f_np if on_cpu_64 else f_dev
+                    U_i_64 = U_64[f_64]
+                    UtY_u_64 = _to_float64_work(UtY_sub[:, rel_dev], backend)
+                    coeff = d_w[:, None] * UtY_u_64
+                    if fit_intercept:
+                        du1 = (d_w * u1_64)[:, None]
+                        denom = outer_fold_denom[a_int]
+                        c_int = (
+                            _work_matmul(du1.T, UtY_u_64, backend.name) / denom
+                        )
+                        coeff = coeff - du1 * c_int
+                    E_i_64 = _work_matmul(U_i_64, coeff, backend.name)
+                    R_i_64 = _work_matmul(M_ii_inv, E_i_64, backend.name)
+                    R_i = backend.asarray(
+                        R_i_64, dtype=Yi_u.dtype, device=device)
+                    Yhat_i[:, rel_dev] = Yi_u - R_i
+                    if fit_intercept:
+                        m1_64 = outer_fold_m1[a_int]
+                        Y_u_64 = _to_float64_work(Y_sub[:, rel_dev], backend)
+                        b0_64 = (
+                            _work_matmul(m1_64[None, :], Y_u_64, backend.name)[0]
+                            - _work_matmul(
+                                m1_64[f_64][None, :], R_i_64, backend.name)[0]
+                        ) / outer_fold_denom[a_int]
+                        b0_out[rel_np] = backend.to_cpu(
+                            backend.asarray(b0_64, dtype=Yi_u.dtype))
+                else:
+                    a_dev = alphas[a_int]
+                    d_w = a_dev / (a_dev + ev)
+                    U_i = U[f_dev]
+                    UtY_u = UtY_sub[:, rel_dev]
+                    coeff = d_w[:, None] * UtY_u
+                    if fit_intercept:
+                        du1 = (d_w * u1)[:, None]
+                        denom = outer_fold_denom[a_int]
+                        c_int = backend.matmul(du1.T, UtY_u) / denom
+                        coeff = coeff - du1 * c_int
+                    E_i = backend.matmul(U_i, coeff)
+                    R_i = backend.matmul(M_ii_inv, E_i)
+                    Yhat_i[:, rel_dev] = Yi_u - R_i
+                    if fit_intercept:
+                        m1_v = outer_fold_m1[a_int]
+                        Y_u = Y_sub[:, rel_dev]
+                        b0_val = (
+                            backend.matmul(m1_v[None, :], Y_u)[0]
+                            - backend.matmul(m1_v[f_dev][None, :], R_i)[0]
+                        ) / denom
+                        b0_out[rel_np] = backend.to_cpu(b0_val)
+
+            if Y_in_cpu:
+                oof_joint[f_np[:, None], cols_b[None, :]] = (
+                    backend.to_cpu(Yhat_i)
+                )
+            else:
+                cols_dev = backend.to_gpu(cols_b, device=device)
+                if isinstance(f_y, slice):
+                    oof_joint[f_y, cols_dev] = Yhat_i
+                else:
+                    oof_joint[f_dev[:, None], cols_dev[None, :]] = Yhat_i
+
+            if fit_intercept:
+                cols_cpu = (
+                    cols_b if backend.name == "numpy"
+                    else backend.asarray(cols_b, device="cpu")
+                )
+                intercept[i_f, cols_cpu] = b0_out
+
+            del Y_sub, Yi_sub, Yhat_i, UtY_sub
+    return n_samples
+
+
+def _compute_post_loop_outer_outputs(
+        Ks, Ks_flat, Ks_in_cpu, Xs, Y, Y_in_cpu, gammas, best_gamma_indices,
+        best_alphas, deltas, layout, fit_intercept, split, return_predictions,
+        return_weights, outer_weights, intercept, outer_score_func,
+        diagonalize_method, n_targets_batch_refit, eps, is_float32,
+        pred_device, device, backend):
+    """Compute outer-fold weights, split predictions, and outer test scores.
+
+    Groups across outer folds by unique winning ``gamma`` candidate so each
+    winning kernel weight vector is decomposed only once on the full dataset,
+    then obtains each outer fold's exact held-out weights via:
+        R_i^{(-i)} = M_{ii}^{-1} (M Y)_i
+        W^{(-i)}   = M (Y - E_i R_i^{(-i)})
+    (scaled by ``alpha`` to match ``deltas = log(gamma / alpha)``).
+    """
+    V = layout["n_splits"]
+    n_kernels = Ks.shape[0]
+    n_samples, n_targets = Y.shape
+    dtype = gammas.dtype
+
+    if split:
+        test_scores = backend.zeros_like(
+            gammas, shape=(V, n_kernels, n_targets))
+    else:
+        test_scores = backend.zeros_like(gammas, shape=(V, n_targets))
+
+    predictions = None
+    if return_predictions:
+        pred_shape = (
+            (n_kernels, n_samples, n_targets) if split
+            else (n_samples, n_targets)
+        )
+        predictions = backend.full_like(
+            gammas, fill_value=backend.nan, shape=pred_shape,
+            device=pred_device)
+
+    valid_mask = best_gamma_indices >= 0
+    if not np.any(valid_mask):
+        if predictions is not None:
+            predictions[:] = 0
+        return test_scores, predictions
+
+    if return_weights == "primal":
+        Xs_cpu_T = [backend.to_cpu(X_k).T for X_k in Xs]
+        feat_bounds = np.concatenate(
+            [[0], np.cumsum([X_k.shape[1] for X_k in Xs])])
+        feat_slices = [
+            slice(int(s), int(e))
+            for s, e in zip(feat_bounds[:-1], feat_bounds[1:])
+        ]
+    else:
+        Xs_cpu_T = feat_slices = None
+
+    ones_n = (
+        backend.ones_like(gammas, shape=(n_samples, 1))
+        if fit_intercept else None
+    )
+
+    unique_winners = np.unique(best_gamma_indices[valid_mask])
+    eig_method = (
+        "svd" if diagonalize_method == "svd" else "eigh"
+    )
+
+    for ii in unique_winners:
+        gamma_vec = gammas[int(ii)]
+        if Ks_in_cpu:
+            K = backend.to_gpu(
+                backend.matmul(backend.to_cpu(gamma_vec), Ks_flat).reshape(
+                    n_samples, n_samples),
+                device=device,
+            )
+        else:
+            K = backend.matmul(gamma_vec, Ks_flat).reshape(
+                n_samples, n_samples)
+
+        ev, ev_np, U, too_small_thresh = _diagonalize_kernel(
+            K, eig_method, eps, backend)
+        s_K = float(np.linalg.norm(ev_np))
+        zero_order_thresh = (
+            _NEUMANN_THRESHOLD_FACTOR * s_K / eps if s_K > 0.0 else np.inf
+        )
+        del K
+
+        max_ev = float(np.max(ev_np)) if len(ev_np) > 0 else 0.0
+        min_ev_pos = (
+            float(max(0.0, np.min(ev_np))) if len(ev_np) > 0 else 0.0
+        )
+        u1 = backend.matmul(U.T, ones_n)[:, 0] if fit_intercept else None
+        U_64 = u1_64 = None
+
+        for i_f in range(V):
+            target_indices_np = np.flatnonzero(
+                best_gamma_indices[i_f] == int(ii))
+            if len(target_indices_np) == 0:
+                continue
+
+            f_np = layout["folds_np"][i_f]
+            f_dev = layout["folds_dev"][i_f]
+            tr_dev = layout["trains_dev"][i_f]
+
+            U_i = U[f_dev]
+            alphas_fold_np = np.asarray(
+                backend.to_numpy(best_alphas[i_f]), dtype=np.float64
+            )[target_indices_np]
+
+            for b0 in range(0, len(target_indices_np), n_targets_batch_refit):
+                b1 = min(b0 + n_targets_batch_refit, len(target_indices_np))
+                cols_b = target_indices_np[b0:b1]
+                alphas_b_np = alphas_fold_np[b0:b1]
+                cols_dev = backend.to_gpu(cols_b, device=device)
+                cols_y = cols_b if Y_in_cpu else cols_dev
+
+                Y_sub = backend.to_gpu(Y[:, cols_y], device=device)
+                Yi_sub = Y_sub[f_dev]
+                UtY_sub = backend.matmul(U.T, Y_sub)
+
+                Z_batch = backend.zeros_like(
+                    gammas, shape=(n_samples, len(cols_b)))
+                Yhat_joint_b = backend.zeros_like(Yi_sub)
+                b0_batch = (
+                    backend.zeros_like(
+                        gammas, shape=(len(cols_b), ), device="cpu")
+                    if fit_intercept else None
+                )
+
+                unique_a, inv_a = np.unique(alphas_b_np, return_inverse=True)
+                has_zero_a = False
+                zero_rel_list = []
+
+                for u_idx, alpha_f in enumerate(unique_a):
+                    rel_np = np.flatnonzero(inv_a == u_idx)
+                    rel_dev = (
+                        rel_np if backend.name == "numpy"
+                        else backend.to_gpu(rel_np, device=device)
+                    )
+                    Yi_u = Yi_sub[:, rel_dev]
+
+                    if (not np.isfinite(alpha_f) or alpha_f <= 0.0
+                            or (too_small_thresh is not None
+                                and alpha_f < too_small_thresh)):
+                        Yhat_joint_b[:, rel_dev] = 0
+                        continue
+
+                    if alpha_f >= zero_order_thresh and not (
+                            return_weights is not None or split):
+                        if fit_intercept:
+                            Ytr_mean = Y_sub[tr_dev][:, rel_dev].mean(0)
+                            Yhat_joint_b[:, rel_dev] = Ytr_mean[None, :]
+                            b0_batch[rel_np] = backend.to_cpu(Ytr_mean)
+                        else:
+                            Yhat_joint_b[:, rel_dev] = 0
+                        continue
+
+                    if alpha_f >= zero_order_thresh:
+                        # Exact asymptotic dual weights: W_T = Y_T - mean(Y_T)
+                        # (since alpha * (K_TT + alpha I)^-1 -> I).
+                        has_zero_a = True
+                        zero_rel_list.append((rel_np, rel_dev))
+                        if fit_intercept:
+                            Ytr_mean = Y_sub[tr_dev][:, rel_dev].mean(0)
+                            Yhat_joint_b[:, rel_dev] = Ytr_mean[None, :]
+                            b0_batch[rel_np] = backend.to_cpu(Ytr_mean)
+                        else:
+                            Yhat_joint_b[:, rel_dev] = 0
+                        continue
+
+                    need_f64 = (
+                        is_float32
+                        and len(ev_np) > 0
+                        and ((alpha_f + max_ev) / (alpha_f + min_ev_pos)
+                             > _FLOAT32_STABILIZE_KAPPA)
+                    )
+                    if need_f64:
+                        if U_64 is None:
+                            U_64 = _to_float64_work(U, backend)
+                            if fit_intercept:
+                                u1_64 = _to_float64_work(u1, backend)
+                        d_vec = alpha_f / (alpha_f + ev_np)
+                        if backend.name in ("torch", "torch_cuda",
+                                            "torch_mps"):
+                            import torch
+                            d_w = torch.as_tensor(
+                                d_vec, dtype=torch.float64,
+                                device=U_64.device)
+                        elif backend.name == "cupy":  # pragma: no cover
+                            import cupy
+                            d_w = cupy.asarray(d_vec, dtype=cupy.float64)
+                        else:
+                            d_w = d_vec
+                        on_cpu_64 = backend.name == "numpy" or (
+                            hasattr(U_64, "device")
+                            and U_64.device.type == "cpu"
+                        )
+                        f_64 = f_np if on_cpu_64 else f_dev
+                        U_i_64 = U_64[f_64]
+                        M_ii_64 = _work_matmul(
+                            U_i_64 * d_w, U_i_64.T, backend.name)
+                        UtY_u_64 = _to_float64_work(
+                            UtY_sub[:, rel_dev], backend)
+                        coeff64 = d_w[:, None] * UtY_u_64
+                        if fit_intercept:
+                            du1_64 = (d_w * u1_64)[:, None]
+                            m1_i_64 = _work_matmul(
+                                U_i_64, du1_64, backend.name)
+                            m1_64 = _work_matmul(U_64, du1_64, backend.name)
+                            denom64 = float(
+                                _to_numpy_scalar((d_w * (u1_64 ** 2)).sum()))
+                            M_ii_64 = M_ii_64 - _work_matmul(
+                                m1_i_64, m1_i_64.T, backend.name) / denom64
+                            c_int64 = (
+                                _work_matmul(
+                                    du1_64.T, UtY_u_64, backend.name)
+                                / denom64
+                            )
+                            coeff64 = coeff64 - du1_64 * c_int64
+                        M_ii_inv_64 = _batched_spd_or_sym_inv(
+                            M_ii_64, backend.name)
+                        E_i_64 = _work_matmul(U_i_64, coeff64, backend.name)
+                        R_i_64 = _work_matmul(
+                            M_ii_inv_64, E_i_64, backend.name)
+                        Yhat_joint_b[:, rel_dev] = Yi_u - backend.asarray(
+                            R_i_64, dtype=dtype, device=device)
+
+                        adj64 = UtY_u_64 - _work_matmul(
+                            U_i_64.T, R_i_64, backend.name)
+                        if fit_intercept:
+                            Y_u_64 = _to_float64_work(
+                                Y_sub[:, rel_dev], backend)
+                            b0_64 = (
+                                _work_matmul(
+                                    m1_64.T, Y_u_64, backend.name)[0]
+                                - _work_matmul(
+                                    m1_i_64.T, R_i_64, backend.name)[0]
+                            ) / denom64
+                            adj64 = adj64 - u1_64[:, None] * b0_64[None, :]
+                            b0_batch[rel_np] = backend.to_cpu(
+                                backend.asarray(b0_64, dtype=dtype))
+                        Z_u_64 = d_w[:, None] * adj64
+                        Z_batch[:, rel_dev] = backend.asarray(
+                            Z_u_64, dtype=dtype, device=device)
+                    else:
+                        a_val_dev = backend.asarray_like(alpha_f, ev)
+                        d_w = a_val_dev / (a_val_dev + ev)
+                        M_ii = backend.matmul(U_i * d_w, U_i.T)
+                        UtY_u = UtY_sub[:, rel_dev]
+                        coeff = d_w[:, None] * UtY_u
+                        if fit_intercept:
+                            du1 = (d_w * u1)[:, None]
+                            m1_i = backend.matmul(U_i, du1)
+                            m1_full = backend.matmul(U, du1)
+                            denom = float(
+                                backend.to_numpy(
+                                    (d_w * (u1 ** 2)).sum()).item()
+                            )
+                            M_ii = M_ii - backend.matmul(
+                                m1_i, m1_i.T) / denom
+                            c_int = backend.matmul(du1.T, UtY_u) / denom
+                            coeff = coeff - du1 * c_int
+                        M_ii_inv = _batched_spd_or_sym_inv(
+                            M_ii, backend.name)
+                        E_i = backend.matmul(U_i, coeff)
+                        R_i = backend.matmul(M_ii_inv, E_i)
+                        Yhat_joint_b[:, rel_dev] = Yi_u - R_i
+
+                        adj = UtY_u - backend.matmul(U_i.T, R_i)
+                        if fit_intercept:
+                            Y_u = Y_sub[:, rel_dev]
+                            b0_val = (
+                                backend.matmul(m1_full.T, Y_u)[0]
+                                - backend.matmul(m1_i.T, R_i)[0]
+                            ) / denom
+                            adj = adj - u1[:, None] * b0_val[None, :]
+                            b0_batch[rel_np] = backend.to_cpu(b0_val)
+                        Z_batch[:, rel_dev] = d_w[:, None] * adj
+
+                W_batch = backend.matmul(U, Z_batch)
+                if has_zero_a:
+                    for rel_np, rel_dev in zero_rel_list:
+                        Y_u_tr = Y_sub[tr_dev][:, rel_dev]
+                        if fit_intercept:
+                            Y_u_tr = Y_u_tr - Y_u_tr.mean(0)[None, :]
+                        if isinstance(tr_dev, slice):
+                            W_batch[tr_dev, rel_dev] = Y_u_tr
+                        else:
+                            W_batch[
+                                tr_dev[:, None], rel_dev[None, :]
+                            ] = Y_u_tr
+
+                # Explicitly zero held-out fold rows and enforce KKT on T_i.
+                W_batch[f_dev, :] = 0
+                if fit_intercept:
+                    W_tr = _demean_finite_columns(W_batch[tr_dev], backend)
+                    W_batch[tr_dev] = W_tr
+
+                if fit_intercept:
+                    cols_cpu = (
+                        cols_b if backend.name == "numpy"
+                        else backend.asarray(cols_b, device="cpu")
+                    )
+                    intercept[i_f, cols_cpu] = b0_batch
+
+                if return_weights == "dual":
+                    W_cpu = backend.to_cpu(W_batch)
+                    cols_cpu = (
+                        cols_b if backend.name == "numpy"
+                        else backend.asarray(cols_b, device="cpu")
+                    )
+                    outer_weights[i_f][:, cols_cpu] = W_cpu
+                elif return_weights == "primal":
+                    W_cpu = backend.to_cpu(W_batch)
+                    exp_d_cpu = backend.to_cpu(
+                        backend.exp(deltas[i_f][:, cols_dev]))
+                    primal_b = backend.zeros_like(
+                        W_cpu, shape=(outer_weights.shape[1], len(cols_b)))
+                    for k_b, (sl_f, X_k_T) in enumerate(
+                            zip(feat_slices, Xs_cpu_T)):
+                        primal_b[sl_f] = (
+                            (X_k_T @ W_cpu) * exp_d_cpu[k_b][None, :]
+                        )
+                    cols_cpu = (
+                        cols_b if backend.name == "numpy"
+                        else backend.asarray(cols_b, device="cpu")
+                    )
+                    outer_weights[i_f][:, cols_cpu] = primal_b
+
+                if split:
+                    exp_d = backend.exp(deltas[i_f][:, cols_dev])
+                    if Ks_in_cpu:
+                        f_k = f_np
+                        Ks_i = backend.to_gpu(Ks[:, f_k, :], device=device)
+                    else:
+                        Ks_i = Ks[:, f_dev, :]
+                    chi = backend.matmul(Ks_i, W_batch)
+                    Yhat_split_b = chi * exp_d[:, None, :]
+                    if fit_intercept:
+                        b0_dev = backend.to_gpu(b0_batch, device=device)
+                        sc_b = outer_score_func(
+                            Yi_sub - b0_dev[None, :], Yhat_split_b)
+                    else:
+                        sc_b = outer_score_func(Yi_sub, Yhat_split_b)
+                    test_scores[i_f][:, cols_dev] = sc_b
+
+                    if return_predictions:
+                        if Y_in_cpu:
+                            predictions[
+                                :, f_np[:, None], cols_b[None, :]
+                            ] = backend.to_cpu(Yhat_split_b)
+                        else:
+                            if isinstance(f_dev, slice):
+                                predictions[:, f_dev, cols_dev] = Yhat_split_b
+                            else:
+                                predictions[
+                                    :, f_dev[:, None], cols_dev[None, :]
+                                ] = Yhat_split_b
+                else:
+                    sc_b = outer_score_func(Yi_sub, Yhat_joint_b)
+                    test_scores[i_f, cols_dev] = sc_b
+                    if return_predictions:
+                        if Y_in_cpu:
+                            predictions[
+                                f_np[:, None], cols_b[None, :]
+                            ] = backend.to_cpu(Yhat_joint_b)
+                        else:
+                            if isinstance(f_dev, slice):
+                                predictions[f_dev, cols_dev] = Yhat_joint_b
+                            else:
+                                predictions[
+                                    f_dev[:, None], cols_dev[None, :]
+                                ] = Yhat_joint_b
+
+                del Y_sub, Yi_sub, UtY_sub, Z_batch, W_batch
+
+        del ev, U, U_64
+
+    return test_scores, predictions
+
+
+def solve_kernel_ridge_nested_cv(
+        K, Y, alphas=1.0, score_func=l2_neg_loss, cv=5, groups=None,
+        fit_intercept=False, return_predictions=False, outer_score_func=None,
+        return_weights=False, local_alpha=True, n_targets_batch=None,
+        n_targets_batch_refit=None, n_alphas_batch=None, progress_bar=False,
+        conservative=False, Y_in_cpu=False, diagonalize_method="auto"):
+    """Solve nested leave-one-fold-out cross-validation for single-kernel
+    ridge regression in closed form.
+
+    Parameters
+    ----------
+    K : array of shape (n_samples, n_samples)
+        Input kernel across all runs/folds.
+    Y : array of shape (n_samples, n_targets)
+        Target data across all runs/folds.
+    alphas : float or array of shape (n_alphas, )
+        Range of ridge regularization parameters.
+    score_func : callable, default=l2_neg_loss
+        Scoring function used in the inner cross-validation loop.
+    cv : int or scikit-learn splitter, default=5
+        Cross-validation splitter defining the ``V >= 3`` outer folds.
+    groups : array-like of shape (n_samples, ) or None, default=None
+        Group/run labels passed to ``cv.split(Y, Y, groups)`` if not None.
+    fit_intercept : bool, default=False
+        Whether to fit an intercept on each training split.
+    return_predictions : bool, default=False
+        If True, also return assembled out-of-fold predictions of shape
+        ``(n_samples, n_targets)``.
+    outer_score_func : callable or None, default=None
+        Scoring function for outer test folds (defaults to ``r2_score``).
+    return_weights : bool, default=False
+        If True, also return outer-fold dual weights of shape
+        ``(n_splits, n_samples, n_targets)`` on CPU memory.
+    local_alpha : bool, default=True
+        If True, select ``alpha`` per target; else shared across targets.
+    n_targets_batch : int or None, default=None
+        Target batch size during cross-validation scoring.
+    n_targets_batch_refit : int or None, default=None
+        Target batch size when computing outer weights.
+    n_alphas_batch : int or None, default=None
+        Alpha batch size during cross-validation scoring.
+    progress_bar : bool, default=False
+        If True, display a progress bar.
+    conservative : bool, default=False
+        If True, apply the one-standard-error rule when selecting ``alpha``.
+    Y_in_cpu : bool, default=False
+        If True, keep ``Y`` in CPU memory.
+    diagonalize_method : str in {"auto", "eigh", "svd", "cholesky"}
+        Method used to diagonalize or factorize ``K``.
+
+    Returns
+    -------
+    best_alphas : array of shape (n_splits, n_targets)
+        Selected regularization parameter per outer fold and target.
+    test_scores : array of shape (n_splits, n_targets)
+        Outer test scores per outer fold.
+    cv_scores : array of shape (n_splits, n_targets)
+        Best inner cross-validation score per outer fold and target (on CPU).
+    predictions : array of shape (n_samples, n_targets)
+        Out-of-fold predictions. Only returned if ``return_predictions=True``.
+    dual_weights : array of shape (n_splits, n_samples, n_targets)
+        Outer-fold dual weights on CPU memory (solving
+        ``(K_TT + alpha * I) w_T = Y_T``, with zeros on held-out fold ``i``).
+        Only returned if ``return_weights=True``.
+    intercept : array of shape (n_splits, n_targets)
+        Outer-fold intercepts on CPU memory. Only returned if
+        ``fit_intercept=True``.
+    """
+    backend = get_backend()
+    K = backend.asarray(K)
+    n_iter = backend.ones_like(K, shape=(1, 1))
+    rw = "dual" if return_weights else None
+
+    out = solve_multiple_kernel_ridge_nested_cv(
+        Ks=K[None],
+        Y=Y,
+        n_iter=n_iter,
+        alphas=alphas,
+        score_func=score_func,
+        cv=cv,
+        groups=groups,
+        fit_intercept=fit_intercept,
+        return_predictions=return_predictions,
+        split=False,
+        outer_score_func=outer_score_func,
+        return_weights=rw,
+        local_alpha=local_alpha,
+        jitter_alphas=False,
+        random_state=None,
+        n_targets_batch=n_targets_batch,
+        n_targets_batch_refit=n_targets_batch_refit,
+        n_alphas_batch=n_alphas_batch,
+        progress_bar=progress_bar,
+        conservative=conservative,
+        Y_in_cpu=Y_in_cpu,
+        diagonalize_method=diagonalize_method,
+        return_alphas=True,
+    )
+
+    idx = 0
+    _ = out[idx]  # deltas
+    idx += 1
+    test_scores = out[idx]
+    idx += 1
+    cv_scores = out[idx][:, 0, :]
+    idx += 1
+
+    predictions = None
+    if return_predictions:
+        predictions = out[idx]
+        idx += 1
+
+    dual_weights = None
+    if return_weights:
+        dual_weights = out[idx]
+        idx += 1
+
+    best_alphas = out[idx]
+    idx += 1
+
+    intercept = out[idx] if fit_intercept else None
+
+    if return_weights:
+        # Unscale from multiple-kernel convention (alpha * (K_TT + alpha I)^-1)
+        # to single-kernel convention ((K_TT + alpha I)^-1), matching
+        # solve_kernel_ridge_cv_eigenvalues.
+        dual_weights = dual_weights / backend.to_cpu(best_alphas)[:, None, :]
+
+    results = [best_alphas, test_scores, cv_scores]
+    if return_predictions:
+        results.append(predictions)
+    if return_weights:
+        results.append(dual_weights)
+    if fit_intercept:
+        results.append(intercept)
+    return results
+
+
+solve_kernel_ridge_nested_cv_svd = partial(
+    solve_kernel_ridge_nested_cv, diagonalize_method="svd")
+solve_kernel_ridge_nested_cv_svd.__doc__ = solve_kernel_ridge_nested_cv.__doc__
+
+#: Dictionary with all multiple-kernel ridge nested CV solvers.
+MULTIPLE_KERNEL_RIDGE_NESTED_CV_SOLVERS = {
+    "random_search": solve_multiple_kernel_ridge_nested_cv,
+}
+
+#: Dictionary with all single-kernel ridge nested CV solvers.
+KERNEL_RIDGE_NESTED_CV_SOLVERS = {
+    "eigenvalues": solve_kernel_ridge_nested_cv,
+    "svd": solve_kernel_ridge_nested_cv_svd,
+}
