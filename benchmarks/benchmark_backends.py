@@ -583,8 +583,9 @@ def _run_kernelridgenestedcv_standard(nested_data, alphas, backend_name,
             code += 1
         inner_cv = PredefinedSplit(inner_fold)
 
-        tr_d = backend.to_gpu(tr_np, device=getattr(K, "device", None))
-        te_d = backend.to_gpu(te_np, device=getattr(K, "device", None))
+        device = getattr(K, "device", None)
+        tr_d = backend.to_gpu(tr_np, device=device)
+        te_d = backend.to_gpu(te_np, device=device)
         a_i, w_i, cv_i = solve_kernel_ridge_cv_eigenvalues(
             K=K[tr_d][:, tr_d], Y=Y[tr_d], alphas=alphas_b, cv=inner_cv,
             n_targets_batch=n_targets_batch,
@@ -592,7 +593,16 @@ def _run_kernelridgenestedcv_standard(nested_data, alphas, backend_name,
                 "svd" if diagonalize_method == "svd" else "eigh"
             ),
         )[:3]
-        pred_i = backend.matmul(K[te_d][:, tr_d], w_i)
+        # solve_kernel_ridge_cv_eigenvalues always returns dual weights on CPU.
+        K_te = K[te_d][:, tr_d]
+        if n_targets_batch is not None and n_targets_batch < n_targets:
+            pred_i = backend.zeros_like(Y, shape=(len(te_np), n_targets))
+            for start in range(0, n_targets, n_targets_batch):
+                batch = slice(start, start + n_targets_batch)
+                w_b = backend.to_gpu(w_i[:, batch], device=device)
+                pred_i[:, batch] = backend.matmul(K_te, w_b)
+        else:
+            pred_i = backend.matmul(K_te, backend.to_gpu(w_i, device=device))
         oof_preds[te_d] = pred_i
         test_scores_list.append(r2_score(Y[te_d], pred_i))
         best_alphas_list.append(a_i)
