@@ -12,6 +12,7 @@ from ..progress_bar import bar
 from ..scoring import l2_neg_loss, r2_score, r2_score_split
 from ..validation import check_random_state
 from ._random_search import (
+    _AUTO_CHOLESKY_MIN_SAMPLES,
     _CAUCHY_SVD_COST_RATIO,
     _CAUCHY_SVD_MIN_ALPHAS,
     _CAUCHY_SVD_MIN_RANK,
@@ -29,13 +30,23 @@ from ._solvers import (
     _demean_finite_columns,
     _eigh_from_svd,
     _make_cholesky_workspace,
+    _safe_frobenius_norm,
 )
 
 # Condition-number threshold above which float32 M = alpha * (K + alpha * I)^-1
 # loses top-eigenspace weights underneath float32 GEMM roundoff. Alphas above
-# this condition number promote M formation and (m, m) Schur solves to float64
-# while reusing the single float32 eigendecomposition of K.
+# this condition number promote M formation and (m, m) Schur solves to float64.
 _FLOAT32_STABILIZE_KAPPA = 1e6
+
+# Direct Cholesky inversion (K + alpha * I)^-1 accumulates O(kappa * eps32)
+# forward error without an orthogonal basis U, so float32 Cholesky switches to
+# float64 at a tighter Frobenius-norm ratio threshold.
+_FLOAT32_CHOLESKY_STABILIZE_KAPPA = 1e4
+
+# Maximum number of non-asymptotic positive alphas for which
+# diagonalize_method="auto" prefers Cholesky over eigh on CUDA GPUs (kept below
+# _CAUCHY_SVD_MIN_ALPHAS = 6 so Cauchy-SVD alpha compression is never bypassed).
+_AUTO_CHOLESKY_NESTED_CUDA_MAX_SOLVES = 5
 
 # Working-memory targets for batched Schur tile width selection.
 _NESTED_CPU_PAIR_WORK_BYTES = 64 * 1024 ** 2
@@ -377,6 +388,173 @@ def _diagonalize_kernel(K, diagonalize_method, eps, backend):
             too_small_thresh = -2.0 * min_ev
 
     return ev, ev_np, U, too_small_thresh
+
+
+def _should_try_cholesky_nested(
+        diagonalize_method, alphas_positive, active_alphas_np, s_K,
+        n_samples, is_float32, backend_name):
+    """Decide whether to attempt Cholesky instead of eigendecomposition."""
+    if not alphas_positive or diagonalize_method in ("eigh", "svd"):
+        return False
+    if diagonalize_method == "cholesky":
+        return True
+    # diagonalize_method == "auto": on CUDA with n >= 128 and fewer active
+    # alphas than Cauchy-SVD compression (_CAUCHY_SVD_MIN_ALPHAS = 6),
+    # Cholesky avoids GPU syevd overhead without losing alpha compression.
+    if (backend_name not in ("torch_cuda", "cupy")
+            or n_samples < _AUTO_CHOLESKY_MIN_SAMPLES):
+        return False
+    n_active = len(active_alphas_np)
+    if n_active > _AUTO_CHOLESKY_NESTED_CUDA_MAX_SOLVES:
+        return False
+    if is_float32 and n_active > 0 and s_K > 0.0:
+        min_a = float(np.min(active_alphas_np))
+        if (s_K + min_a) / min_a > _FLOAT32_CHOLESKY_STABILIZE_KAPPA:
+            return False
+    return True
+
+
+def _check_cholesky_psd_64(K_64, shift, backend_name):
+    """Check whether ``K_64 + shift * I`` is SPD in float64."""
+    n = K_64.shape[0]
+    if backend_name == "numpy":
+        import scipy.linalg as scipy_linalg
+        A = K_64.copy()
+        if shift != 0.0:
+            A.ravel()[::n + 1] += float(shift)
+        try:
+            scipy_linalg.cho_factor(
+                A, lower=True, overwrite_a=True, check_finite=False)
+            return True
+        except scipy_linalg.LinAlgError:
+            return False
+    if backend_name in ("torch", "torch_cuda", "torch_mps"):
+        import torch
+        A = K_64.clone()
+        if shift != 0.0:
+            A.diagonal().add_(float(shift))
+        _, info = torch.linalg.cholesky_ex(A, check_errors=False)
+        return int(info.item()) == 0
+    if backend_name == "cupy":  # pragma: no cover
+        import cupy
+        A = K_64.copy()
+        if shift != 0.0:
+            A.ravel()[::n + 1] += float(shift)
+        try:
+            cupy.linalg.cholesky(A)
+            return True
+        except cupy.linalg.LinAlgError:
+            return False
+    raise NotImplementedError(
+        f"Unsupported backend {backend_name!r}.")  # pragma: no cover
+
+
+def _solve_cholesky_M_64(K_64, alpha_f, backend_name):
+    """Compute ``M = alpha * (K_64 + alpha * I)^-1`` in float64 via Cholesky."""
+    n = K_64.shape[0]
+    alpha_f = float(alpha_f)
+    if backend_name == "numpy":
+        import scipy.linalg as scipy_linalg
+        A = K_64.copy()
+        A.ravel()[::n + 1] += alpha_f
+        try:
+            c_and_lower = scipy_linalg.cho_factor(
+                A, lower=True, overwrite_a=True, check_finite=False)
+        except scipy_linalg.LinAlgError:
+            return None
+        eye64 = np.eye(n, dtype=np.float64) * alpha_f
+        M_64 = scipy_linalg.cho_solve(c_and_lower, eye64, check_finite=False)
+        return 0.5 * (M_64 + M_64.T)
+    if backend_name in ("torch", "torch_cuda", "torch_mps"):
+        import torch
+        A = K_64.clone()
+        A.diagonal().add_(alpha_f)
+        L, info = torch.linalg.cholesky_ex(A, check_errors=False)
+        if int(info.item()) != 0:
+            return None
+        M_64 = torch.cholesky_inverse(L).mul_(alpha_f)
+        return 0.5 * (M_64 + M_64.T)
+    if backend_name == "cupy":  # pragma: no cover
+        import cupy
+        import cupyx.scipy.linalg as cupy_scipy_linalg
+        A = K_64.copy()
+        A.ravel()[::n + 1] += alpha_f
+        try:
+            L = cupy.linalg.cholesky(A)
+        except cupy.linalg.LinAlgError:
+            return None
+        L = cupy.asfortranarray(L)
+        eye64 = cupy.eye(n, dtype=cupy.float64) * alpha_f
+        tmp = cupy_scipy_linalg.solve_triangular(
+            L, eye64, lower=True, check_finite=False)
+        M_64 = cupy_scipy_linalg.solve_triangular(
+            L, tmp, lower=True, trans="T", check_finite=False)
+        return 0.5 * (M_64 + M_64.T)
+    raise NotImplementedError(
+        f"Unsupported backend {backend_name!r}.")  # pragma: no cover
+
+
+def _build_cholesky_M_dict(
+        K, unique_active_alphas_np, s_K, is_float32, dtype, device, backend):
+    """Build ``{alpha_f: (M_mat, is_f64)}`` via Cholesky, or None if not SPD.
+
+    Promotes ill-conditioned ``float32`` shifts (``(s_K + alpha) / alpha >
+    _FLOAT32_CHOLESKY_STABILIZE_KAPPA``) to ``float64`` Cholesky so direct
+    matrix inversion matches the ``float64`` stabilization accuracy of
+    ``"eigh"``.
+    """
+    if len(unique_active_alphas_np) == 0:
+        return {}
+
+    min_a = float(np.min(unique_active_alphas_np))
+    any_f64 = bool(
+        is_float32
+        and s_K > 0.0
+        and (s_K + min_a) / min_a > _FLOAT32_CHOLESKY_STABILIZE_KAPPA
+    )
+    K_64 = _to_float64_work(K, backend) if any_f64 else None
+    ws = None
+
+    if any_f64:
+        if not _check_cholesky_psd_64(K_64, 0.5 * min_a, backend.name):
+            return None
+    else:
+        ws = _make_cholesky_workspace(K, backend)
+        if ws is None or not ws["check_psd"](K, 0.5 * min_a):
+            return None
+
+    n_samples = K.shape[0]
+    eye_n = None
+    out = {}
+    for alpha_val in unique_active_alphas_np:
+        alpha_f = float(alpha_val)
+        use_f64 = bool(
+            is_float32
+            and s_K > 0.0
+            and (s_K + alpha_f) / alpha_f > _FLOAT32_CHOLESKY_STABILIZE_KAPPA
+        )
+        if use_f64:
+            M_64 = _solve_cholesky_M_64(K_64, alpha_f, backend.name)
+            if M_64 is None:  # pragma: no cover
+                return None
+            out[alpha_f] = (M_64, True)
+        else:
+            if ws is None:
+                ws = _make_cholesky_workspace(K, backend)
+                if ws is None:  # pragma: no cover
+                    return None
+            if eye_n is None:
+                eye_n = backend.to_gpu(
+                    backend.eye(n_samples, dtype=dtype), device=device)
+            ws["reset"]()
+            ws["factor"](K, alpha_f)
+            if not ws["succeeded"]():
+                return None
+            M_a = ws["solve"](eye_n * alpha_f)
+            M_a = 0.5 * (M_a + M_a.T)
+            out[alpha_f] = (M_a, False)
+
+    return out
 
 
 def _try_compress_residual_filters(d_mat_64, u_norms_64, n_alphas_sub, rank,
@@ -721,15 +899,18 @@ def solve_multiple_kernel_ridge_nested_cv(
     Ks_in_cpu : bool, default=False
         If True, keep ``Ks`` in CPU memory to limit GPU memory usage.
     conservative : bool, default=False
-        If True, select the largest ``alpha`` within one inner-fold standard
-        deviation of the best inner CV score.
+        If True, when selecting the hyperparameter ``alpha``, take the largest
+        one that is less than one inner-fold standard deviation away from the
+        best. If False, take the best.
     Y_in_cpu : bool, default=False
         If True, keep ``Y`` in CPU memory to limit GPU memory usage.
     diagonalize_method : str in {"auto", "eigh", "svd", "cholesky"}
         Method used to diagonalize or factorize the full kernel ``K``.
-        ``"auto"`` uses ``"eigh"`` (or Cholesky when faster on CUDA with few
-        alphas). ``"svd"`` is slower but more robust on ill-conditioned GPU
-        matrices.
+        ``"auto"`` uses ``"eigh"`` (or Cholesky on CUDA when ``n_samples >=
+        128`` and at most 5 non-asymptotic well-conditioned positive ``alphas``
+        are active). ``"svd"`` is slower but more robust on ill-conditioned GPU
+        matrices, and ``"cholesky"`` forces per-alpha Cholesky factorizations
+        whenever ``K`` is positive semi-definite and ``alphas`` are positive.
     return_alphas : bool, default=False
         If True, also return ``best_alphas`` of shape ``(n_splits, n_targets)``.
 
@@ -959,33 +1140,37 @@ def solve_multiple_kernel_ridge_nested_cv(
         scores_mean_acc[:, :, :] = 0
         n_alphas_cur = len(alphas_np)
 
-        # Optional Cholesky path when explicitly requested on positive alphas.
+        # Optional Cholesky path when explicitly requested or selected by
+        # "auto" on CUDA with few active well-conditioned positive alphas.
         used_cholesky = False
         chol_M_list = None
-        if (diagonalize_method == "cholesky"
-                and np.all(np.isfinite(alphas_np))
-                and np.all(alphas_np > 0)):
-            ws = _make_cholesky_workspace(K, backend)
-            if ws is not None and ws["check_psd"](
-                    K, 0.5 * float(np.min(alphas_np))):
-                eye_n = backend.eye(n_samples, dtype=dtype)
-                eye_n = backend.to_gpu(eye_n, device=device)
-                chol_M_list = []
-                chol_ok = True
-                for alpha_val in alphas_np:
-                    ws["reset"]()
-                    ws["factor"](K, float(alpha_val))
-                    if not ws["succeeded"]():
-                        chol_ok = False
-                        break
-                    M_a = ws["solve"](eye_n * float(alpha_val))
-                    chol_M_list.append(M_a)
-                del eye_n
-                ws = None
-                if chol_ok:
+        chol_stab64 = None
+        alphas_positive = bool(
+            np.all(np.isfinite(alphas_np)) and np.all(alphas_np > 0))
+        if diagonalize_method in ("cholesky", "auto") and alphas_positive:
+            s_K_est = _safe_frobenius_norm(K)
+            z_thresh_est = (
+                _NEUMANN_THRESHOLD_FACTOR * s_K_est / eps
+                if s_K_est > 0.0 else np.inf
+            )
+            active_mask_cand = alphas_np < z_thresh_est
+            unique_active_a = np.unique(alphas_np[active_mask_cand])
+            if _should_try_cholesky_nested(
+                    diagonalize_method, alphas_positive, unique_active_a,
+                    s_K_est, n_samples, is_float32, backend.name):
+                chol_dict = _build_cholesky_M_dict(
+                    K, unique_active_a, s_K_est, is_float32, dtype, device,
+                    backend)
+                if chol_dict is not None:
                     used_cholesky = True
-                else:
-                    chol_M_list = None
+                    s_K = s_K_est
+                    chol_M_list = [None] * n_alphas_cur
+                    chol_stab64 = np.zeros(n_alphas_cur, dtype=bool)
+                    for a_i in np.flatnonzero(active_mask_cand):
+                        m_a, is_64 = chol_dict[float(alphas_np[a_i])]
+                        chol_M_list[int(a_i)] = m_a
+                        chol_stab64[int(a_i)] = is_64
+                    del chol_dict
 
         if not used_cholesky:
             ev, ev_np, U, too_small_thresh = _diagonalize_kernel(
@@ -1000,7 +1185,6 @@ def solve_multiple_kernel_ridge_nested_cv(
         else:
             ev = ev_np = U = None
             too_small_thresh = None
-            s_K = float(backend.to_numpy(backend.norm(K)))
             del K
 
         # Classify alphas into under-regularized, asymptotic zero-order,
@@ -1018,15 +1202,18 @@ def solve_multiple_kernel_ridge_nested_cv(
         )
         zero_mask = (~under_mask) & (alphas_np >= zero_order_thresh)
 
-        stab64_mask = np.zeros(n_alphas_cur, dtype=bool)
-        if is_float32 and not used_cholesky and len(ev_np) > 0:
-            max_ev = float(np.max(ev_np))
-            min_ev_pos = float(max(0.0, np.min(ev_np)))
-            rem = (~under_mask) & (~zero_mask)
-            if np.any(rem):
-                a_rem = alphas_np[rem]
-                kappa_rem = (a_rem + max_ev) / (a_rem + min_ev_pos)
-                stab64_mask[rem] = kappa_rem > _FLOAT32_STABILIZE_KAPPA
+        if used_cholesky:
+            stab64_mask = chol_stab64 & (~under_mask) & (~zero_mask)
+        else:
+            stab64_mask = np.zeros(n_alphas_cur, dtype=bool)
+            if is_float32 and len(ev_np) > 0:
+                max_ev = float(np.max(ev_np))
+                min_ev_pos = float(max(0.0, np.min(ev_np)))
+                rem = (~under_mask) & (~zero_mask)
+                if np.any(rem):
+                    a_rem = alphas_np[rem]
+                    kappa_rem = (a_rem + max_ev) / (a_rem + min_ev_pos)
+                    stab64_mask[rem] = kappa_rem > _FLOAT32_STABILIZE_KAPPA
 
         native_mask = (~under_mask) & (~zero_mask) & (~stab64_mask)
 
@@ -1046,7 +1233,7 @@ def solve_multiple_kernel_ridge_nested_cv(
         )
 
         U_64 = u1_64 = U_pad_64 = None
-        if np.any(stab64_mask):
+        if np.any(stab64_mask) and not used_cholesky:
             U_64 = _to_float64_work(U, backend)
             u1_64 = U_64.sum(0) if fit_intercept else None
             if layout["use_padded_batch"]:
@@ -1062,6 +1249,47 @@ def solve_multiple_kernel_ridge_nested_cv(
             alpha_f = float(alphas_np[a_idx])
             if used_cholesky:
                 M_mat = chol_M_list[a_idx]
+                if use_f64:
+                    if fit_intercept:
+                        m1_vec = M_mat.sum(1)[:, None]
+                        denom = float(_to_numpy_scalar(m1_vec.sum()))
+                        M_mat = M_mat - _work_matmul(
+                            m1_vec, m1_vec.T, backend.name) / denom
+                        outer_fold_m1[a_idx] = m1_vec[:, 0]
+                        outer_fold_denom[a_idx] = denom
+                    if layout["use_padded_batch"]:
+                        if layout["is_identity_equal"]:
+                            M_pad = M_mat
+                        else:
+                            M_pad = _zeros_work_like(
+                                M_mat,
+                                (layout["n_pad_total"],
+                                 layout["n_pad_total"]),
+                                backend.name,
+                            )
+                            on_cpu_64 = backend.name == "numpy" or (
+                                hasattr(M_mat, "device")
+                                and M_mat.device.type == "cpu"
+                            )
+                            p_idx = (
+                                layout["perm_np"] if on_cpu_64
+                                else layout["perm_dev"]
+                            )
+                            d_idx = (
+                                layout["dst_idx_np"] if on_cpu_64
+                                else layout["dst_idx_dev"]
+                            )
+                            M_sub = M_mat[p_idx][:, p_idx]
+                            M_pad[d_idx[:, None], d_idx[None, :]] = M_sub
+                        spec = _build_schur_spec_from_M_pad(
+                            M_pad, layout, backend.name)
+                        outer_fold_M_ii_inv[a_idx] = spec[0]
+                        return ("padded_f64", spec, M_mat)
+                    spec = _build_unpadded_pair_specs(
+                        M_mat, layout, backend.name)
+                    outer_fold_M_ii_inv[a_idx] = spec[0]
+                    return ("unpadded_f64", spec, M_mat)
+
                 if fit_intercept:
                     m1_vec = backend.matmul(M_mat, ones_n)
                     denom = float(
@@ -1242,10 +1470,13 @@ def solve_multiple_kernel_ridge_nested_cv(
             if start == 0 and stop == n_targets:
                 cached_UtY_full = UtY_batch
 
-            UtY_batch_64 = (
-                _work_matmul(
-                    U_64.T, _to_float64_work(Y_batch, backend), backend.name)
+            Y_batch_64 = (
+                _to_float64_work(Y_batch, backend)
                 if len(stab64_specs) > 0 else None
+            )
+            UtY_batch_64 = (
+                _work_matmul(U_64.T, Y_batch_64, backend.name)
+                if (len(stab64_specs) > 0 and not used_cholesky) else None
             )
 
             # Optional Cauchy-SVD compression per native alpha batch.
@@ -1636,29 +1867,63 @@ def solve_multiple_kernel_ridge_nested_cv(
 
                 # 3. Float64-stabilized ill-conditioned small alphas (float32 only)
                 if len(stab64_specs) > 0:
-                    UtY_tile_64 = UtY_batch_64[:, t0:t1]
-                    for a_int, (mode, spec, d_w64) in stab64_specs:
-                        coeff64 = d_w64[:, None] * UtY_tile_64
-                        if fit_intercept:
-                            du1 = (d_w64 * u1_64)[:, None]
-                            c_int = (
-                                _work_matmul(
-                                    du1.T, UtY_tile_64, backend.name)
-                                / outer_fold_denom[a_int]
-                            )
-                            coeff64 = coeff64 - du1 * c_int
-                        if mode == "padded_f64":
-                            E_pad64 = _work_matmul(
-                                U_pad_64, coeff64, backend.name
-                            ).reshape(V, m_max, w)
-                            _run_padded_alpha(
-                                E_pad64, spec, R_single_64, T_buf_64,
-                                Rj_buf_64, Ri_buf_64, a_int, backend.name)
-                        else:
+                    if used_cholesky:
+                        Y_tile_64 = Y_batch_64[:, t0:t1]
+                        for a_int, (mode, spec, M_mat64) in stab64_specs:
                             E_full64 = _work_matmul(
-                                U_64, coeff64, backend.name)
-                            _run_unpadded_alpha(
-                                E_full64, spec, a_int, backend.name)
+                                M_mat64, Y_tile_64, backend.name)
+                            if mode == "padded_f64":
+                                if layout["is_identity_equal"]:
+                                    E_pad64 = E_full64.reshape(V, m_max, w)
+                                else:
+                                    E_pad64_2d = _zeros_work_like(
+                                        E_full64, (layout["n_pad_total"], w),
+                                        backend.name,
+                                    )
+                                    on_cpu_64 = backend.name == "numpy" or (
+                                        hasattr(E_full64, "device")
+                                        and E_full64.device.type == "cpu"
+                                    )
+                                    p_idx = (
+                                        layout["perm_np"] if on_cpu_64
+                                        else layout["perm_dev"]
+                                    )
+                                    d_idx = (
+                                        layout["dst_idx_np"] if on_cpu_64
+                                        else layout["dst_idx_dev"]
+                                    )
+                                    E_pad64_2d[d_idx] = E_full64[p_idx]
+                                    E_pad64 = E_pad64_2d.reshape(V, m_max, w)
+                                _run_padded_alpha(
+                                    E_pad64, spec, R_single_64, T_buf_64,
+                                    Rj_buf_64, Ri_buf_64, a_int, backend.name)
+                            else:
+                                _run_unpadded_alpha(
+                                    E_full64, spec, a_int, backend.name)
+                    else:
+                        UtY_tile_64 = UtY_batch_64[:, t0:t1]
+                        for a_int, (mode, spec, d_w64) in stab64_specs:
+                            coeff64 = d_w64[:, None] * UtY_tile_64
+                            if fit_intercept:
+                                du1 = (d_w64 * u1_64)[:, None]
+                                c_int = (
+                                    _work_matmul(
+                                        du1.T, UtY_tile_64, backend.name)
+                                    / outer_fold_denom[a_int]
+                                )
+                                coeff64 = coeff64 - du1 * c_int
+                            if mode == "padded_f64":
+                                E_pad64 = _work_matmul(
+                                    U_pad_64, coeff64, backend.name
+                                ).reshape(V, m_max, w)
+                                _run_padded_alpha(
+                                    E_pad64, spec, R_single_64, T_buf_64,
+                                    Rj_buf_64, Ri_buf_64, a_int, backend.name)
+                            else:
+                                E_full64 = _work_matmul(
+                                    U_64, coeff64, backend.name)
+                                _run_unpadded_alpha(
+                                    E_full64, spec, a_int, backend.name)
 
                 # If conservative=True, finalize alpha selection for this tile
                 # while per-inner-fold scores are in t_tile.
@@ -1678,7 +1943,7 @@ def solve_multiple_kernel_ridge_nested_cv(
                             best_alphas, best_gamma_indices, cv_scores,
                             backend)
 
-            del Y_batch, UtY_batch, UtY_batch_64, compressed_batches
+            del Y_batch, Y_batch_64, UtY_batch, UtY_batch_64, compressed_batches
 
         # Select best alpha per outer fold and update winning hyperparameters.
         improved_per_fold = [None] * V
@@ -1947,7 +2212,42 @@ def _capture_joint_oof_for_candidate(
                 else:
                     M_ii_inv = M_ii_inv_entry[i_f]
 
-                if used_cholesky:
+                if used_cholesky and stab64_mask[a_int]:
+                    M_mat64 = chol_M_list[a_int]
+                    on_cpu_64 = backend.name == "numpy" or (
+                        hasattr(M_mat64, "device")
+                        and M_mat64.device.type == "cpu"
+                    )
+                    f_64 = f_np if on_cpu_64 else f_dev
+                    Y_u_64 = _to_float64_work(Y_sub[:, rel_dev], backend)
+                    if fit_intercept:
+                        m1_64 = outer_fold_m1[a_int]
+                        denom = outer_fold_denom[a_int]
+                        E_i_64 = (
+                            _work_matmul(M_mat64[f_64], Y_u_64, backend.name)
+                            - m1_64[f_64, None]
+                            * (
+                                _work_matmul(
+                                    m1_64[None, :], Y_u_64, backend.name)
+                                / denom
+                            )
+                        )
+                    else:
+                        E_i_64 = _work_matmul(
+                            M_mat64[f_64], Y_u_64, backend.name)
+                    R_i_64 = _work_matmul(M_ii_inv, E_i_64, backend.name)
+                    R_i = backend.asarray(
+                        R_i_64, dtype=Yi_u.dtype, device=device)
+                    Yhat_i[:, rel_dev] = Yi_u - R_i
+                    if fit_intercept:
+                        b0_64 = (
+                            _work_matmul(m1_64[None, :], Y_u_64, backend.name)[0]
+                            - _work_matmul(
+                                m1_64[f_64][None, :], R_i_64, backend.name)[0]
+                        ) / denom
+                        b0_out[rel_np] = backend.to_cpu(
+                            backend.asarray(b0_64, dtype=Yi_u.dtype))
+                elif used_cholesky:
                     M_mat = chol_M_list[a_int]
                     Y_u = Y_sub[:, rel_dev]
                     if fit_intercept:
@@ -2128,19 +2428,63 @@ def _compute_post_loop_outer_outputs(
             K = backend.matmul(gamma_vec, Ks_flat).reshape(
                 n_samples, n_samples)
 
-        ev, ev_np, U, too_small_thresh = _diagonalize_kernel(
-            K, eig_method, eps, backend)
-        s_K = float(np.linalg.norm(ev_np))
-        zero_order_thresh = (
-            _NEUMANN_THRESHOLD_FACTOR * s_K / eps if s_K > 0.0 else np.inf
+        win_alphas_list = []
+        for i_f in range(V):
+            t_idx = np.flatnonzero(best_gamma_indices[i_f] == int(ii))
+            if len(t_idx) > 0:
+                a_f = np.asarray(
+                    backend.to_numpy(best_alphas[i_f]), dtype=np.float64
+                )[t_idx]
+                win_alphas_list.append(a_f)
+        all_win_a = (
+            np.unique(np.concatenate(win_alphas_list))
+            if len(win_alphas_list) > 0 else np.empty(0, dtype=np.float64)
         )
-        del K
+        alphas_pos_ii = bool(
+            len(all_win_a) > 0
+            and np.all(np.isfinite(all_win_a))
+            and np.all(all_win_a > 0)
+        )
 
-        max_ev = float(np.max(ev_np)) if len(ev_np) > 0 else 0.0
-        min_ev_pos = (
-            float(max(0.0, np.min(ev_np))) if len(ev_np) > 0 else 0.0
-        )
-        u1 = backend.matmul(U.T, ones_n)[:, 0] if fit_intercept else None
+        used_post_chol = False
+        post_chol_dict = None
+        if diagonalize_method in ("cholesky", "auto") and alphas_pos_ii:
+            s_K_est = _safe_frobenius_norm(K)
+            z_thresh_est = (
+                _NEUMANN_THRESHOLD_FACTOR * s_K_est / eps
+                if s_K_est > 0.0 else np.inf
+            )
+            active_win_a = all_win_a[all_win_a < z_thresh_est]
+            if _should_try_cholesky_nested(
+                    diagonalize_method, alphas_pos_ii, active_win_a, s_K_est,
+                    n_samples, is_float32, backend.name):
+                post_chol_dict = _build_cholesky_M_dict(
+                    K, active_win_a, s_K_est, is_float32, dtype, device,
+                    backend)
+                if post_chol_dict is not None:
+                    used_post_chol = True
+                    s_K = s_K_est
+                    zero_order_thresh = z_thresh_est
+                    ev = ev_np = U = u1 = None
+                    too_small_thresh = None
+                    max_ev = min_ev_pos = 0.0
+                    del K
+
+        if not used_post_chol:
+            ev, ev_np, U, too_small_thresh = _diagonalize_kernel(
+                K, eig_method, eps, backend)
+            s_K = float(np.linalg.norm(ev_np))
+            zero_order_thresh = (
+                _NEUMANN_THRESHOLD_FACTOR * s_K / eps if s_K > 0.0 else np.inf
+            )
+            del K
+
+            max_ev = float(np.max(ev_np)) if len(ev_np) > 0 else 0.0
+            min_ev_pos = (
+                float(max(0.0, np.min(ev_np))) if len(ev_np) > 0 else 0.0
+            )
+            u1 = backend.matmul(U.T, ones_n)[:, 0] if fit_intercept else None
+
         U_64 = u1_64 = None
 
         for i_f in range(V):
@@ -2153,7 +2497,7 @@ def _compute_post_loop_outer_outputs(
             f_dev = layout["folds_dev"][i_f]
             tr_dev = layout["trains_dev"][i_f]
 
-            U_i = U[f_dev]
+            U_i = U[f_dev] if not used_post_chol else None
             alphas_fold_np = np.asarray(
                 backend.to_numpy(best_alphas[i_f]), dtype=np.float64
             )[target_indices_np]
@@ -2167,10 +2511,18 @@ def _compute_post_loop_outer_outputs(
 
                 Y_sub = backend.to_gpu(Y[:, cols_y], device=device)
                 Yi_sub = Y_sub[f_dev]
-                UtY_sub = backend.matmul(U.T, Y_sub)
+                UtY_sub = (
+                    backend.matmul(U.T, Y_sub) if not used_post_chol else None
+                )
 
-                Z_batch = backend.zeros_like(
-                    gammas, shape=(n_samples, len(cols_b)))
+                Z_batch = (
+                    backend.zeros_like(gammas, shape=(n_samples, len(cols_b)))
+                    if not used_post_chol else None
+                )
+                W_batch = (
+                    backend.zeros_like(gammas, shape=(n_samples, len(cols_b)))
+                    if used_post_chol else None
+                )
                 Yhat_joint_b = backend.zeros_like(Yi_sub)
                 b0_batch = (
                     backend.zeros_like(
@@ -2197,16 +2549,6 @@ def _compute_post_loop_outer_outputs(
                         Yhat_joint_b[:, rel_dev] = 0
                         continue
 
-                    if alpha_f >= zero_order_thresh and not (
-                            return_weights is not None or split):
-                        if fit_intercept:
-                            Ytr_mean = Y_sub[tr_dev][:, rel_dev].mean(0)
-                            Yhat_joint_b[:, rel_dev] = Ytr_mean[None, :]
-                            b0_batch[rel_np] = backend.to_cpu(Ytr_mean)
-                        else:
-                            Yhat_joint_b[:, rel_dev] = 0
-                        continue
-
                     if alpha_f >= zero_order_thresh:
                         # Exact asymptotic dual weights: W_T = Y_T - mean(Y_T)
                         # (since alpha * (K_TT + alpha I)^-1 -> I).
@@ -2218,6 +2560,86 @@ def _compute_post_loop_outer_outputs(
                             b0_batch[rel_np] = backend.to_cpu(Ytr_mean)
                         else:
                             Yhat_joint_b[:, rel_dev] = 0
+                        continue
+
+                    if used_post_chol:
+                        M_mat, need_f64 = post_chol_dict[float(alpha_f)]
+                        if need_f64:
+                            on_cpu_64 = backend.name == "numpy" or (
+                                hasattr(M_mat, "device")
+                                and M_mat.device.type == "cpu"
+                            )
+                            f_64 = f_np if on_cpu_64 else f_dev
+                            Y_u_64 = _to_float64_work(
+                                Y_sub[:, rel_dev], backend)
+                            MY_u_64 = _work_matmul(
+                                M_mat, Y_u_64, backend.name)
+                            M_i_64 = M_mat[:, f_64]
+                            M_ii_64 = M_i_64[f_64]
+                            if fit_intercept:
+                                m1_64 = M_mat.sum(1)[:, None]
+                                m1_i_64 = m1_64[f_64]
+                                denom64 = float(_to_numpy_scalar(m1_64.sum()))
+                                M_ii_64 = M_ii_64 - _work_matmul(
+                                    m1_i_64, m1_i_64.T, backend.name) / denom64
+                                m1TY_64 = _work_matmul(
+                                    m1_64.T, Y_u_64, backend.name)
+                                E_i_64 = (
+                                    MY_u_64[f_64]
+                                    - m1_i_64 * (m1TY_64 / denom64)
+                                )
+                            else:
+                                E_i_64 = MY_u_64[f_64]
+                            M_ii_inv_64 = _batched_spd_or_sym_inv(
+                                M_ii_64, backend.name)
+                            R_i_64 = _work_matmul(
+                                M_ii_inv_64, E_i_64, backend.name)
+                            Yhat_joint_b[:, rel_dev] = Yi_u - backend.asarray(
+                                R_i_64, dtype=dtype, device=device)
+                            W_u_64 = MY_u_64 - _work_matmul(
+                                M_i_64, R_i_64, backend.name)
+                            if fit_intercept:
+                                b0_64 = (
+                                    m1TY_64[0]
+                                    - _work_matmul(
+                                        m1_i_64.T, R_i_64, backend.name)[0]
+                                ) / denom64
+                                W_u_64 = W_u_64 - m1_64 * b0_64[None, :]
+                                b0_batch[rel_np] = backend.to_cpu(
+                                    backend.asarray(b0_64, dtype=dtype))
+                            W_batch[:, rel_dev] = backend.asarray(
+                                W_u_64, dtype=dtype, device=device)
+                        else:
+                            Y_u = Y_sub[:, rel_dev]
+                            MY_u = backend.matmul(M_mat, Y_u)
+                            M_i = M_mat[:, f_dev]
+                            M_ii = M_i[f_dev]
+                            if fit_intercept:
+                                m1_full = backend.matmul(M_mat, ones_n)
+                                m1_i = m1_full[f_dev]
+                                denom = float(
+                                    backend.to_numpy(
+                                        backend.sum(m1_full)).item()
+                                )
+                                M_ii = M_ii - backend.matmul(
+                                    m1_i, m1_i.T) / denom
+                                m1TY = backend.matmul(m1_full.T, Y_u)
+                                E_i = MY_u[f_dev] - m1_i * (m1TY / denom)
+                            else:
+                                E_i = MY_u[f_dev]
+                            M_ii_inv = _batched_spd_or_sym_inv(
+                                M_ii, backend.name)
+                            R_i = backend.matmul(M_ii_inv, E_i)
+                            Yhat_joint_b[:, rel_dev] = Yi_u - R_i
+                            W_u = MY_u - backend.matmul(M_i, R_i)
+                            if fit_intercept:
+                                b0_val = (
+                                    m1TY[0]
+                                    - backend.matmul(m1_i.T, R_i)[0]
+                                ) / denom
+                                W_u = W_u - m1_full * b0_val[None, :]
+                                b0_batch[rel_np] = backend.to_cpu(b0_val)
+                            W_batch[:, rel_dev] = W_u
                         continue
 
                     need_f64 = (
@@ -2332,9 +2754,10 @@ def _compute_post_loop_outer_outputs(
                             b0_batch[rel_np] = backend.to_cpu(b0_val)
                         Z_batch[:, rel_dev] = d_w[:, None] * adj
 
-                W_batch = backend.matmul(U, Z_batch)
-                for rel_dev, W_u_dev in f64_w_list:
-                    W_batch[:, rel_dev] = W_u_dev
+                if not used_post_chol:
+                    W_batch = backend.matmul(U, Z_batch)
+                    for rel_dev, W_u_dev in f64_w_list:
+                        W_batch[:, rel_dev] = W_u_dev
                 if has_zero_a:
                     for rel_np, rel_dev in zero_rel_list:
                         Y_u_tr = Y_sub[tr_dev][:, rel_dev]
@@ -2431,7 +2854,7 @@ def _compute_post_loop_outer_outputs(
 
                 del Y_sub, Yi_sub, UtY_sub, Z_batch, W_batch
 
-        del ev, U, U_64
+        del ev, U, U_64, post_chol_dict
 
     return test_scores, predictions
 
@@ -2480,11 +2903,15 @@ def solve_kernel_ridge_nested_cv(
     progress_bar : bool, default=False
         If True, display a progress bar.
     conservative : bool, default=False
-        If True, apply the one-standard-error rule when selecting ``alpha``.
+        If True, when selecting the hyperparameter ``alpha``, take the largest
+        one that is less than one inner-fold standard deviation away from the
+        best. If False, take the best.
     Y_in_cpu : bool, default=False
         If True, keep ``Y`` in CPU memory.
     diagonalize_method : str in {"auto", "eigh", "svd", "cholesky"}
-        Method used to diagonalize or factorize ``K``.
+        Method used to diagonalize or factorize ``K``. ``"auto"`` uses
+        ``"eigh"`` (or Cholesky on CUDA when ``n_samples >= 128`` and at most
+        5 non-asymptotic well-conditioned positive ``alphas`` are active).
 
     Returns
     -------
