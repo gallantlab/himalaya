@@ -56,8 +56,8 @@ encoding models can be found at [gallantlab/voxelwise_tutorials](https://github.
 `Himalaya` implements the following models:
 
 - Ridge, RidgeCV
-- KernelRidge, KernelRidgeCV
-- GroupRidgeCV, MultipleKernelRidgeCV, WeightedKernelRidge
+- KernelRidge, KernelRidgeCV, KernelRidgeNestedCV
+- GroupRidgeCV, MultipleKernelRidgeCV, MultipleKernelRidgeNestedCV, WeightedKernelRidge
 - SparseGroupLassoCV
 
 See the [model descriptions](https://gallantlab.github.io/himalaya/models.html) in the documentation

@@ -17,14 +17,17 @@ options to limit the GPU memory, often at the cost of computational speed:
 - Some solvers implement computations over batches, to limit the size of
   intermediate arrays. See for instance ``n_targets_batch``,
   ``n_targets_batch_refit``, or ``n_alphas_batch`` in
-  :class:`~himalaya.kernel_ridge.KernelRidgeCV` and
-  :class:`~himalaya.kernel_ridge.MultipleKernelRidgeCV`. Note that
+  :class:`~himalaya.kernel_ridge.KernelRidgeCV`,
+  :class:`~himalaya.kernel_ridge.KernelRidgeNestedCV`,
+  :class:`~himalaya.kernel_ridge.MultipleKernelRidgeCV`, and
+  :class:`~himalaya.kernel_ridge.MultipleKernelRidgeNestedCV`. Note that
   cross-validation scoring and GPU refitting automatically bound working memory
   even when ``n_targets_batch=None``, so manual batching is mainly needed when
   GPU memory is very tight.
 - Some solvers implement an option to keep the input kernels or the targets in
-  CPU memory. See for instance ``Y_in_cpu`` in
-  :class:`~himalaya.kernel_ridge.MultipleKernelRidgeCV`.
+  CPU memory. See for instance ``Y_in_cpu`` and ``Ks_in_cpu`` in
+  :class:`~himalaya.kernel_ridge.MultipleKernelRidgeCV` and
+  :class:`~himalaya.kernel_ridge.MultipleKernelRidgeNestedCV`.
 - Some estimators can also be forced to use CPU, ignoring the current backend,
   using the parameter ``force_cpu=True``. To limit GPU memory, some estimators
   in the same pipeline can use ``force_cpu=True`` and others
@@ -56,8 +59,10 @@ Eigenvalue decomposition error in kernel ridge solvers
 
 When using GPU backends (e.g. ``torch_cuda``, ``torch_mps``) with float32 precision, the
 eigenvalue decomposition (``eigh``) used by
-:class:`~himalaya.kernel_ridge.KernelRidgeCV` and
-:class:`~himalaya.kernel_ridge.MultipleKernelRidgeCV` solvers (when
+:class:`~himalaya.kernel_ridge.KernelRidgeCV`,
+:class:`~himalaya.kernel_ridge.KernelRidgeNestedCV`,
+:class:`~himalaya.kernel_ridge.MultipleKernelRidgeCV`, and
+:class:`~himalaya.kernel_ridge.MultipleKernelRidgeNestedCV` solvers (when
 ``diagonalize_method="eigh"`` or when ``diagonalize_method="auto"`` falls back
 from Cholesky to ``eigh``) can fail on ill-conditioned kernel matrices. This
 typically raises errors from the underlying ``eigh`` routine.
