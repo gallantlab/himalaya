@@ -589,7 +589,10 @@ def test_solve_kernel_ridge_nested_cv_parity(
             fit_intercept=fit_intercept,
         )
         a_i, w_i, cv_i = ref_i[:3]
-        b0_i = ref_i[3] if fit_intercept else None
+        # the CV solver returns dual weights and intercept on CPU
+        w_i = backend.to_gpu(w_i, device=getattr(K, "device", None))
+        if fit_intercept:
+            b0_i = backend.to_gpu(ref_i[3], device=getattr(K, "device", None))
 
         assert_array_almost_equal(best_alphas[i_f], a_i, decimal=decimal)
         assert_array_almost_equal(
