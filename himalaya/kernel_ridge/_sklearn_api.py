@@ -1250,7 +1250,7 @@ class KernelRidgeNestedCV(KernelRidge):
 
     Parameters
     ----------
-    alphas : array of shape (n_alphas, ), default=[0.1, 1]
+    alphas : array of shape (n_alphas, ), default=(0.1, 1.0)
         List of L2 regularization parameters to try.
 
     kernel : str or callable, default="linear"
@@ -1360,7 +1360,11 @@ class KernelRidgeNestedCV(KernelRidge):
             Target values.
 
         sample_weight : array of shape (n_samples, ) or None, default=None
-            Individual weights for each sample.
+            Individual weights for each sample. As in ``KernelRidge``,
+            ``sample_weight`` scales the kernel and targets before fitting, so
+            when ``fit_intercept=True`` the intercept is fitted unweighted on
+            the scaled problem (normalize ``sample_weight`` to unit mean if
+            weights have non-unit scale).
 
         groups : array-like of shape (n_samples, ) or None, default=None
             Group/run labels passed to ``cv.split`` when not None.
@@ -1444,10 +1448,22 @@ class KernelRidgeNestedCV(KernelRidge):
         if has_zero_sw and not user_return_weights:
             solver_overrides["return_weights"] = True
 
+        cv_for_solver = self.cv
+        groups_for_solver = groups
+        folds = None
+        if (sample_weight is not None
+                and "cv" not in user_solver_params
+                and "groups" not in user_solver_params):
+            folds, trains = _check_nested_cv_splits(
+                self.cv, y_raw, groups=groups)
+            cv_for_solver = list(zip(trains, folds))
+            groups_for_solver = None
+
         out = self._call_solver_with_overrides(
             solver_overrides=solver_overrides,
-            K=K, Y=y, cv=self.cv, groups=groups, alphas=alphas,
-            Y_in_cpu=self.Y_in_cpu, fit_intercept=self.fit_intercept)
+            K=K, Y=y, cv=cv_for_solver, groups=groups_for_solver,
+            alphas=alphas, Y_in_cpu=self.Y_in_cpu,
+            fit_intercept=self.fit_intercept)
 
         idx = 0
         self.best_alphas_ = out[idx]
@@ -1483,7 +1499,6 @@ class KernelRidgeNestedCV(KernelRidge):
             delattr(self, "intercept_")
 
         if sample_weight is not None:
-            folds, _ = _check_nested_cv_splits(self.cv, y_raw, groups=groups)
             preds_on_gpu = backend.is_in_gpu(preds)
             preds_dev = getattr(preds, "device", None)
             sw_p = backend.to_cpu(sw) if not preds_on_gpu else sw
@@ -1613,21 +1628,33 @@ class KernelRidgeNestedCV(KernelRidge):
             )
         backend = get_backend()
         if self.kernel == "linear":
-            X_fit_T = backend.to_cpu(self.X_fit_.T)
+            X_mat = self.X_fit_
         elif self.kernel == "precomputed":
             if X_fit is None:
                 raise ValueError(
                     "get_primal_coef requires the training features `X_fit`."
                 )
-            X_fit_T = backend.to_cpu(X_fit.T)
+            X_mat = X_fit
         else:
             raise ValueError(
                 "The primal coefficients can only be computed when using a "
                 "linear kernel."
             )
         dual_cpu = backend.to_cpu(self.dual_coef_)
-        return backend.stack([X_fit_T @ dual_cpu[i]
-                              for i in range(self.n_splits_)])
+        stack_cpu = (
+            np.stack if backend.name in ("numpy", "cupy") else backend.stack
+        )
+        if issparse(X_mat):
+            dual_np = backend.to_numpy(dual_cpu)
+            return stack_cpu([
+                backend.asarray(
+                    X_mat.T @ dual_np[i], dtype=self.dtype_, device="cpu")
+                for i in range(self.n_splits_)
+            ])
+        X_fit_T = backend.asarray(X_mat, dtype=self.dtype_, device="cpu").T
+        return stack_cpu([
+            X_fit_T @ dual_cpu[i] for i in range(self.n_splits_)
+        ])
 
 
 class MultipleKernelRidgeNestedCV(_BaseWeightedKernelRidge):
@@ -1643,7 +1670,7 @@ class MultipleKernelRidgeNestedCV(_BaseWeightedKernelRidge):
     Parameters
     ----------
     kernels : list of (str or callable), or "precomputed", \
-            default=["linear", "polynomial"]
+            default=("linear", "polynomial")
         List of kernel mappings, or ``"precomputed"`` to pass a 3D kernel array
         of shape ``(n_kernels, n_samples, n_samples)`` (e.g. from
         ``ColumnKernelizer``).
@@ -1707,6 +1734,11 @@ class MultipleKernelRidgeNestedCV(_BaseWeightedKernelRidge):
             (n_splits, n_samples)
         Outer-fold dual coefficients on CPU memory. Only present if
         ``solver_params={'return_weights': 'dual'}``.
+
+    coef_ : array of shape (n_splits, n_features, n_targets) or \
+            (n_splits, n_features)
+        Outer-fold primal coefficients on CPU memory. Only present if
+        ``solver_params={'return_weights': 'primal'}``.
 
     intercept_ : array of shape (n_splits, n_targets) or (n_splits, )
         Outer-fold intercepts on CPU memory. Only present if
@@ -1772,7 +1804,11 @@ class MultipleKernelRidgeNestedCV(_BaseWeightedKernelRidge):
             Target values.
 
         sample_weight : array of shape (n_samples, ) or None, default=None
-            Individual weights for each sample.
+            Individual weights for each sample. As in ``KernelRidge``,
+            ``sample_weight`` scales the kernel and targets before fitting, so
+            when ``fit_intercept=True`` the intercept is fitted unweighted on
+            the scaled problem (normalize ``sample_weight`` to unit mean if
+            weights have non-unit scale).
 
         groups : array-like of shape (n_samples, ) or None, default=None
             Group/run labels passed to ``cv.split`` when not None.
@@ -1870,9 +1906,20 @@ class MultipleKernelRidgeNestedCV(_BaseWeightedKernelRidge):
         if solver_return_weights != user_return_weights:
             solver_overrides["return_weights"] = solver_return_weights
 
+        cv_for_solver = self.cv
+        groups_for_solver = groups
+        folds = None
+        if (sample_weight is not None
+                and "cv" not in user_solver_params
+                and "groups" not in user_solver_params):
+            folds, trains = _check_nested_cv_splits(
+                self.cv, y_raw, groups=groups)
+            cv_for_solver = list(zip(trains, folds))
+            groups_for_solver = None
+
         out = self._call_solver_with_overrides(
             solver_overrides=solver_overrides,
-            Ks=Ks, Y=y, cv=self.cv, groups=groups,
+            Ks=Ks, Y=y, cv=cv_for_solver, groups=groups_for_solver,
             random_state=self.random_state, fit_intercept=self.fit_intercept,
             Y_in_cpu=self.Y_in_cpu)
 
@@ -1914,7 +1961,6 @@ class MultipleKernelRidgeNestedCV(_BaseWeightedKernelRidge):
             delattr(self, "intercept_")
 
         if sample_weight is not None:
-            folds, _ = _check_nested_cv_splits(self.cv, y_raw, groups=groups)
             preds_on_gpu = backend.is_in_gpu(preds)
             preds_dev = getattr(preds, "device", None)
             sw_p = backend.to_cpu(sw) if not preds_on_gpu else sw
@@ -2154,9 +2200,16 @@ class MultipleKernelRidgeNestedCV(_BaseWeightedKernelRidge):
                 "get_primal_coef requires precomputed kernels and `Xs_fit`."
             )
         backend = get_backend()
+        stack_cpu = (
+            np.stack if backend.name in ("numpy", "cupy") else backend.stack
+        )
         primal_per_kernel = []
         for k_b, X_fit in enumerate(Xs_fit):
-            X_fit_cpu = backend.to_cpu(X_fit)
+            is_sp = issparse(X_fit)
+            X_fit_cpu = (
+                X_fit if is_sp
+                else backend.asarray(X_fit, dtype=self.dtype_, device="cpu")
+            )
             per_fold = []
             for i_f in range(self.n_splits_):
                 dw = (
@@ -2167,12 +2220,20 @@ class MultipleKernelRidgeNestedCV(_BaseWeightedKernelRidge):
                     self.deltas_[i_f, k_b][None]
                     if self._ravel_y_ else self.deltas_[i_f, k_b]
                 )
-                exp_d = backend.to_cpu(backend.exp(d_k))
-                w_p = (X_fit_cpu.T @ backend.to_cpu(dw)) * exp_d[None, :]
+                if is_sp:
+                    dw_np = backend.to_numpy(dw)
+                    exp_d_np = backend.to_numpy(backend.exp(d_k))
+                    w_p = backend.asarray(
+                        (X_fit_cpu.T @ dw_np) * exp_d_np[None, :],
+                        dtype=self.dtype_, device="cpu",
+                    )
+                else:
+                    exp_d = backend.to_cpu(backend.exp(d_k))
+                    w_p = (X_fit_cpu.T @ backend.to_cpu(dw)) * exp_d[None, :]
                 if self._ravel_y_:
                     w_p = w_p[:, 0]
                 per_fold.append(w_p)
-            primal_per_kernel.append(backend.stack(per_fold))
+            primal_per_kernel.append(stack_cpu(per_fold))
         return primal_per_kernel
 
 
