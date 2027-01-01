@@ -1,12 +1,40 @@
 import numpy as np
 import sklearn
 import pytest
+from scipy.sparse import csr_matrix
 
 from himalaya.backend import set_backend
 from himalaya.backend import ALL_BACKENDS
 from himalaya.validation import _assert_all_finite
+from himalaya.validation import check_array
 from himalaya.validation import check_cv
 from himalaya.validation import validate_data
+
+
+@pytest.mark.parametrize('backend', ALL_BACKENDS)
+@pytest.mark.parametrize('sparse', [False, True])
+def test_check_array_allow_nan(backend, sparse):
+    backend = set_backend(backend)
+    X = np.array([[np.nan, 1.]], dtype=np.float32)
+    X = csr_matrix(X) if sparse else backend.asarray(X)
+
+    with pytest.raises(ValueError, match="Input contains"):
+        check_array(X, accept_sparse=sparse)
+    with pytest.raises(ValueError, match="force_all_finite"):
+        check_array(X, accept_sparse=sparse, force_all_finite='allow_nan')
+
+    result = check_array(X, accept_sparse=sparse, force_all_finite='allow-nan',
+                         copy=True)
+    assert result.dtype == X.dtype
+    for inf in (np.inf, -np.inf):
+        X[0, 1] = inf
+        with pytest.raises(ValueError, match="Input contains"):
+            check_array(X, accept_sparse=sparse, force_all_finite='allow-nan')
+        check_array(X, accept_sparse=sparse, force_all_finite=False)
+
+    # The copy should still contain the original values.
+    result = result.toarray() if sparse else backend.to_numpy(result)
+    np.testing.assert_array_equal(result, [[np.nan, 1.]])
 
 
 @pytest.mark.parametrize('backend', ALL_BACKENDS)

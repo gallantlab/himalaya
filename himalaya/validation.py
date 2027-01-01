@@ -233,7 +233,7 @@ def _assert_all_finite(X, force_all_finite, numpy=False, batch_size=2 ** 24):
     force_all_finite : {True, False, 'allow-nan'}
         If True, raise an error for infinity and NaNs.
         If False, does not raise any error.
-        If 'allow_nan', raise an error for infinity but not for NaNs.
+        If 'allow-nan', raise an error for infinity but not for NaNs.
     numpy : bool
         If True, use numpy for the check, else use the current backend.
     batch_size : int
@@ -267,7 +267,7 @@ def _assert_all_finite(X, force_all_finite, numpy=False, batch_size=2 ** 24):
 
         if backend.any(backend.isinf(X_batch)):
             raise ValueError(msg)
-        if force_all_finite != 'allow_nan' and backend.any(
+        if force_all_finite != 'allow-nan' and backend.any(
                 backend.isnan(X_batch)):
             raise ValueError(msg)
 
