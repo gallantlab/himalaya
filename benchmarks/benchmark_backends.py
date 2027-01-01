@@ -817,6 +817,13 @@ NESTED_MODEL_PAIRS = [
     ("MultipleKernelRidgeNestedCV_Standard", "MultipleKernelRidgeNestedCV"),
 ]
 
+NESTED_MODELS = {
+    "KernelRidgeNestedCV",
+    "KernelRidgeNestedCV_Standard",
+    "MultipleKernelRidgeNestedCV",
+    "MultipleKernelRidgeNestedCV_Standard",
+}
+
 BENCHMARK_PRESETS = {
     "nested": {
         "n_samples": 900,
@@ -1981,10 +1988,11 @@ def main():
                         help=argparse.SUPPRESS)
     parser.add_argument("--_worker_preds", type=str, default=None,
                         help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    pre_args = parser.parse_args()
 
     # Pure offline JSON-to-JSON comparison mode (no benchmarks executed)
-    if args.compare_json and len(args.compare_json) == 2:
+    if pre_args.compare_json and len(pre_args.compare_json) == 2:
+        args = pre_args
         with open(args.compare_json[0]) as f:
             base_payload = json.load(f)
         with open(args.compare_json[1]) as f:
@@ -2044,29 +2052,28 @@ def main():
             extra_sections=extra_secs,
         )
         return
-    elif args.compare_json and len(args.compare_json) > 2:
+    elif pre_args.compare_json and len(pre_args.compare_json) > 2:
         parser.error("--compare_json accepts 1 or 2 JSON paths.")
 
-    preset_models = None
-    if args.preset is not None:
-        preset_cfg = BENCHMARK_PRESETS[args.preset]
-        for key, val in preset_cfg.items():
-            if key == "models":
-                preset_models = list(val)
-            elif f"--{key}" not in sys.argv:
-                setattr(args, key, val)
+    models_from_default = (pre_args.preset is None and pre_args.models is None)
+    defaults_override = {}
+    if pre_args.preset is not None:
+        for key, val in BENCHMARK_PRESETS[pre_args.preset].items():
+            if key == "models" and isinstance(val, (list, tuple)):
+                defaults_override[key] = ",".join(val)
+            else:
+                defaults_override[key] = val
+    if pre_args.fast:
+        defaults_override.update({
+            "n_samples": 180, "n_features": 90, "n_targets": 48,
+            "n_alphas": 5, "alpha_max": 3, "n_repetitions": 2,
+        })
+    if defaults_override:
+        parser.set_defaults(**defaults_override)
+    args = parser.parse_args()
 
     if args.n_targets_batch == 0:
         args.n_targets_batch = None
-
-    if args.fast:
-        fast_defaults = {
-            "n_samples": 180, "n_features": 90, "n_targets": 48,
-            "n_alphas": 5, "alpha_max": 3, "n_repetitions": 2,
-        }
-        for key, val in fast_defaults.items():
-            if f"--{key}" not in sys.argv:
-                setattr(args, key, val)
 
     script_path = os.path.abspath(__file__)
     script_dir = os.path.dirname(script_path)
@@ -2085,10 +2092,7 @@ def main():
         ]
 
     if args.models is None:
-        args.models = (
-            preset_models if preset_models is not None
-            else list(DEFAULT_MODELS)
-        )
+        args.models = list(DEFAULT_MODELS)
     else:
         args.models = [
             m.strip() for m in args.models.split(",") if m.strip()
@@ -2098,6 +2102,23 @@ def main():
             parser.error(
                 f"Unknown model(s) {unknown}; choose from {list(MODEL_RUNNERS)}"
             )
+
+    if args.cv < 3:
+        nested_in_models = [m for m in args.models if m in NESTED_MODELS]
+        if nested_in_models:
+            if models_from_default:
+                args.models = [
+                    m for m in args.models if m not in NESTED_MODELS
+                ]
+                print(
+                    f"Note: skipping nested CV models {nested_in_models} "
+                    f"because --cv={args.cv} < 3."
+                )
+            else:
+                raise ValueError(
+                    "Nested cross-validation requires --cv >= 3 "
+                    f"(got {args.cv})."
+                )
 
     # Subprocess worker mode for --compare_ref
     if args._worker_json:
