@@ -1869,6 +1869,7 @@ def _make_numpy_cholesky_workspace(K_ref):
 def _make_cupy_cholesky_workspace(K_ref):  # pragma: no cover
     """Allocate reusable single-(n, n) CuPy Cholesky workspace."""
     import cupy
+    import cupyx
     import cupyx.scipy.linalg as cupy_scipy_linalg
 
     n = K_ref.shape[0]
@@ -1886,8 +1887,11 @@ def _make_cupy_cholesky_workspace(K_ref):  # pragma: no cover
         if shift != 0.0:
             K_work.ravel()[::n + 1] += dtype.type(shift)
         try:
-            L = cupy.linalg.cholesky(K_work)
+            with cupyx.errstate(linalg="raise"):
+                L = cupy.linalg.cholesky(K_work)
         except cupy.linalg.LinAlgError:
+            return False
+        if not bool(cupy.all(cupy.isfinite(L))):
             return False
         if store_factor:
             state["L"] = cupy.asfortranarray(L)
