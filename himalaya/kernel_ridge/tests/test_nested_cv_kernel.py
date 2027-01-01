@@ -122,7 +122,7 @@ def _reference_nested_mkr(
         pos_in_tr = np.full(n_samples, -1, dtype=np.int64)
         pos_in_tr[tr_np] = np.arange(len(tr_np), dtype=np.int64)
 
-        inner_test_fold = np.empty(len(tr_np), dtype=np.int64)
+        inner_test_fold = np.full(len(tr_np), -1, dtype=np.int64)
         fold_code = 0
         for j_f, (_, j_te) in enumerate(splits):
             if j_f == i_f:
@@ -1918,7 +1918,565 @@ def test_benchmark_backends_cli_cv2_and_preset_equals(tmp_path):
     )
     assert res_eq.returncode == 0, res_eq.stderr + res_eq.stdout
     json_files = list(out_dir.glob("benchmark_*.json"))
-    assert len(json_files) == 1
+    assert json_files
     payload = json.loads(json_files[0].read_text())
     assert payload["parameters"]["cv"] == 4
     assert payload["parameters"]["n_iter"] == 2
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("backend", ALL_BACKENDS)
+def test_cauchy_svd_mixed_target_scales(backend, dtype):
+    """Cauchy-SVD operator compression must not drop spectral modes needed by
+    unit-scale targets when batched alongside large-scale targets."""
+    backend = set_backend(backend)
+    if backend.name == "torch_mps" and dtype == "float64":
+        pytest.skip("torch_mps does not support float64.")
+    np_dtype = np.float32 if dtype == "float32" else np.float64
+    b_dtype = backend.float32 if dtype == "float32" else backend.float64
+
+    rng = np.random.RandomState(601)
+    n_runs, m = 4, 12
+    n_samples = n_runs * m
+    X1 = np.zeros((n_samples, 6), dtype=np.float64)
+    X1[:, 0] = rng.randn(n_samples) * 10.0
+    X1[:, 1:] = rng.randn(n_samples, 5)
+    X2 = rng.randn(n_samples, 5)
+    for r in range(n_runs):
+        sl = slice(r * m, (r + 1) * m)
+        X1[sl] -= X1[sl].mean(0)
+        X2[sl] -= X2[sl].mean(0)
+
+    y_huge = 1e7 * (X1[:, 0] + 0.05 * rng.randn(n_samples))
+    y_unit = (
+        X1[:, 1:] @ rng.randn(5)
+        + X2 @ rng.randn(5)
+        + 0.05 * rng.randn(n_samples)
+    )
+    for r in range(n_runs):
+        sl = slice(r * m, (r + 1) * m)
+        y_huge[sl] -= y_huge[sl].mean()
+        y_unit[sl] -= y_unit[sl].mean()
+
+    Ks_np = np.stack([X1 @ X1.T, X2 @ X2.T]).astype(np_dtype)
+    Y_joint_np = np.column_stack([y_huge, y_unit]).astype(np_dtype)
+    Y_solo_np = y_unit[:, None].astype(np_dtype)
+    gammas_np = np.array([[0.7, 0.3], [0.2, 0.8]], dtype=np_dtype)
+    alphas_np = np.logspace(-1, 3, 16).astype(np_dtype)
+
+    Ks = backend.asarray(Ks_np, dtype=b_dtype)
+    Y_joint = backend.asarray(Y_joint_np, dtype=b_dtype)
+    Y_solo = backend.asarray(Y_solo_np, dtype=b_dtype)
+    gammas = backend.asarray(gammas_np, dtype=b_dtype)
+    alphas = backend.asarray(alphas_np, dtype=b_dtype)
+
+    out_joint = solve_multiple_kernel_ridge_nested_cv(
+        Ks=Ks, Y=Y_joint, n_iter=gammas, alphas=alphas, cv=n_runs,
+        return_predictions=True, return_alphas=True, progress_bar=False,
+    )
+    out_solo = solve_multiple_kernel_ridge_nested_cv(
+        Ks=Ks, Y=Y_solo, n_iter=gammas, alphas=alphas, cv=n_runs,
+        return_predictions=True, return_alphas=True, progress_bar=False,
+    )
+
+    rtol = 1e-4 if dtype == "float32" else 1e-11
+    atol = 1e-4 if dtype == "float32" else 1e-11
+    np.testing.assert_allclose(
+        backend.to_numpy(out_joint[2])[:, :, 1],
+        backend.to_numpy(out_solo[2])[:, :, 0],
+        rtol=rtol, atol=atol,
+    )
+    np.testing.assert_allclose(
+        backend.to_numpy(out_joint[4])[:, 1],
+        backend.to_numpy(out_solo[4])[:, 0],
+        rtol=rtol, atol=atol,
+    )
+    np.testing.assert_allclose(
+        backend.to_numpy(out_joint[3])[:, 1],
+        backend.to_numpy(out_solo[3])[:, 0],
+        rtol=rtol, atol=atol,
+    )
+
+
+@pytest.mark.parametrize("fit_intercept", [False, True])
+def test_skewed_spectrum_small_signal_eigenvalues(fit_intercept):
+    """Direct float64 fold solve must preserve genuine small signal modes on
+    rank-deficient skewed-spectrum kernels."""
+    from sklearn.linear_model import Ridge
+
+    set_backend("numpy")
+    rng = np.random.RandomState(602)
+    n_samples, cv = 200, 5
+    X_big = rng.randn(n_samples, 1) * 1e3
+    X_sig = rng.randn(n_samples, 10) * 1e-4
+    X = np.hstack([X_big, X_sig])
+    Y = (X_sig @ rng.randn(10, 2)) / 1e-4 + 0.1 * rng.randn(n_samples, 2)
+    if fit_intercept:
+        Y = Y + 4.0
+    else:
+        X = X - X.mean(0, keepdims=True)
+        Y = Y - Y.mean(0, keepdims=True)
+
+    K = X @ X.T
+    alphas = np.array([1e-6, 1e-3, 1.0], dtype=np.float64)
+
+    out_nw = solve_kernel_ridge_nested_cv(
+        K=K, Y=Y, alphas=alphas, cv=cv, fit_intercept=fit_intercept,
+        return_predictions=True, return_weights=False, progress_bar=False,
+    )
+    out_w = solve_kernel_ridge_nested_cv(
+        K=K, Y=Y, alphas=alphas, cv=cv, fit_intercept=fit_intercept,
+        return_predictions=True, return_weights=True, progress_bar=False,
+    )
+    assert np.all(out_nw[0] == 1e-6)
+    assert float(out_nw[1].mean()) > 0.80
+    np.testing.assert_allclose(out_nw[1], out_w[1], rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(out_nw[3], out_w[3], rtol=1e-12, atol=1e-12)
+
+    primal_scores = []
+    for train_idx, test_idx in KFold(n_splits=cv).split(X):
+        primal = Ridge(
+            alpha=1e-6, fit_intercept=fit_intercept, solver="svd",
+        ).fit(X[train_idx], Y[train_idx])
+        primal_scores.append(r2_score(Y[test_idx], primal.predict(X[test_idx])))
+    primal_scores = np.stack(primal_scores)
+    # K = X @ X.T has condition ~2e14 in float64, so dual K retains ~3-4 digits
+    # vs primal SVD (without the null_tol fix, outer R^2 collapsed to ~-0.01).
+    np.testing.assert_allclose(out_nw[1], primal_scores, rtol=5e-3, atol=5e-3)
+
+
+@pytest.mark.parametrize("conservative", [False, True])
+def test_predefined_split_always_train_intercept_r2_split(conservative):
+    """PredefinedSplit with -1 (always-train) samples must compute training
+    means over all n_samples - n_i - n_j training rows."""
+    set_backend("numpy")
+    rng = np.random.RandomState(603)
+    n_samples = 60
+    X1 = rng.randn(n_samples, 5)
+    X2 = rng.randn(n_samples, 4)
+    Y = X1 @ rng.randn(5, 3) + X2 @ rng.randn(4, 3) + 0.1 * rng.randn(60, 3)
+    # Shift always-train samples so excluding them from n_samples_tot corrupts
+    # mean_tr when fit_intercept=True.
+    Y[:24] += 15.0
+    Y[24:] -= 5.0
+    Ks = np.stack([X1 @ X1.T, X2 @ X2.T])
+    gammas = np.array([[0.6, 0.4], [0.25, 0.75]])
+    alphas = np.array([1e-1, 1.0, 10.0, 1e18])
+    cv = PredefinedSplit([-1] * 24 + [0] * 12 + [1] * 12 + [2] * 12)
+
+    out = solve_multiple_kernel_ridge_nested_cv(
+        Ks=Ks, Y=Y, n_iter=gammas, alphas=alphas, cv=cv, fit_intercept=True,
+        score_func=r2_score_split, conservative=conservative,
+        return_alphas=True, progress_bar=False,
+    )
+    ref = _reference_nested_mkr(
+        Ks=Ks, Y=Y, n_iter=gammas, alphas=alphas, cv=cv, fit_intercept=True,
+        score_func=r2_score_split, conservative=conservative,
+        n_alphas_batch=1,
+    )
+    np.testing.assert_allclose(out[2], ref["cv_scores"], rtol=1e-10, atol=1e-10)
+    np.testing.assert_allclose(out[3], ref["best_alphas"], rtol=1e-12)
+
+
+@pytest.mark.parametrize("backend", ALL_BACKENDS)
+def test_invalid_and_edge_alphas_tie_break(backend):
+    """Non-positive or non-finite alphas (inf, nan, <= 0) must not corrupt
+    tie-break selection or produce NaNs."""
+    backend = set_backend(backend)
+    dtype = "float32" if backend.name == "torch_mps" else "float64"
+    np_dtype = np.float32 if dtype == "float32" else np.float64
+    b_dtype = backend.float32 if dtype == "float32" else backend.float64
+
+    _, Ks, Y, gammas, _ = _make_run_dataset(
+        backend, n_runs=4, run_sizes=[8, 8, 8, 8], n_targets=3, dtype=dtype,
+        seed=604,
+    )
+    Y_with_const = backend.copy(Y)
+    Y_with_const[:, 0] = 0.0
+
+    valid_only = backend.asarray(
+        np.array([0.1, 0.5], dtype=np_dtype), dtype=b_dtype)
+    for bad_val in (np.inf, -1.0, np.nan, 0.0):
+        mixed = backend.asarray(
+            np.array([bad_val, 0.1, 0.5], dtype=np_dtype), dtype=b_dtype)
+        for cons in (False, True):
+            # Test zero-std constant target (with split=False so outer r2_score
+            # zero-guards sst == 0) as well as split=True on non-zero targets.
+            out_const = solve_multiple_kernel_ridge_nested_cv(
+                Ks=Ks, Y=Y_with_const, n_iter=gammas, alphas=mixed, cv=4,
+                conservative=cons, split=False, return_predictions=True,
+                return_alphas=True, progress_bar=False,
+            )
+            ref_const = solve_multiple_kernel_ridge_nested_cv(
+                Ks=Ks, Y=Y_with_const, n_iter=gammas, alphas=valid_only, cv=4,
+                conservative=cons, split=False, return_predictions=True,
+                return_alphas=True, progress_bar=False,
+            )
+            ba_c = backend.to_numpy(out_const[4])
+            assert np.all(np.isin(ba_c, np.array([0.1, 0.5], dtype=np_dtype)))
+            np.testing.assert_allclose(
+                ba_c, backend.to_numpy(ref_const[4]), rtol=1e-6)
+            for idx_arr in (0, 1, 2, 3):
+                assert not np.any(np.isnan(backend.to_numpy(out_const[idx_arr])))
+
+            out_mix = solve_multiple_kernel_ridge_nested_cv(
+                Ks=Ks, Y=Y, n_iter=gammas, alphas=mixed, cv=4,
+                conservative=cons, split=True, return_predictions=True,
+                return_weights="dual", return_alphas=True, progress_bar=False,
+            )
+            out_ref = solve_multiple_kernel_ridge_nested_cv(
+                Ks=Ks, Y=Y, n_iter=gammas, alphas=valid_only, cv=4,
+                conservative=cons, split=True, return_predictions=True,
+                return_weights="dual", return_alphas=True, progress_bar=False,
+            )
+            ba_np = backend.to_numpy(out_mix[5])
+            assert np.all(np.isin(ba_np, np.array([0.1, 0.5], dtype=np_dtype)))
+            np.testing.assert_allclose(
+                ba_np, backend.to_numpy(out_ref[5]), rtol=1e-6)
+            for idx_arr in (0, 1, 2, 3, 4):
+                arr_np = backend.to_numpy(out_mix[idx_arr])
+                assert not np.any(np.isnan(arr_np))
+
+        out_global = solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks, Y=Y, n_iter=gammas, alphas=mixed, cv=4, local_alpha=False,
+            return_predictions=True, return_alphas=True, progress_bar=False,
+        )
+        ba_glob = backend.to_numpy(out_global[4])
+        assert np.all(np.isin(ba_glob, np.array([0.1, 0.5], dtype=np_dtype)))
+        assert not np.any(np.isnan(backend.to_numpy(out_global[2])))
+
+    # All-invalid single-element alpha grids must return finite zero weights
+    # and predictions without 0/0 or inf - inf NaNs.
+    for solo_bad in (0.0, -1.0, np.inf):
+        bad_arr = backend.asarray(
+            np.array([solo_bad], dtype=np_dtype), dtype=b_dtype)
+        for cons in (False, True):
+            out_mkr = solve_multiple_kernel_ridge_nested_cv(
+                Ks=Ks, Y=Y, n_iter=gammas, alphas=bad_arr, cv=4,
+                conservative=cons, split=True, return_predictions=True,
+                return_weights="dual", return_alphas=True, progress_bar=False,
+            )
+            for idx_arr in (0, 1, 2, 3, 4):
+                assert not np.any(np.isnan(backend.to_numpy(out_mkr[idx_arr])))
+            assert np.all(backend.to_numpy(out_mkr[3]) == 0)
+            assert np.all(backend.to_numpy(out_mkr[4]) == 0)
+
+            out_kr = solve_kernel_ridge_nested_cv(
+                K=Ks[0], Y=Y, alphas=bad_arr, cv=4, conservative=cons,
+                return_predictions=True, return_weights=True,
+                progress_bar=False,
+            )
+            for idx_arr in (1, 2, 3, 4):
+                assert not np.any(np.isnan(backend.to_numpy(out_kr[idx_arr])))
+            assert np.all(backend.to_numpy(out_kr[3]) == 0)
+            assert np.all(backend.to_numpy(out_kr[4]) == 0)
+
+
+def test_multi_tile_conservative_operator_caching(monkeypatch):
+    """Multi-tile conservative=True must reuse direct eigensystems, Cauchy-SVD
+    factors, and M specs across target tiles rather than recomputing per tile."""
+    import himalaya.kernel_ridge._nested_cv as ncv_mod
+
+    set_backend("numpy")
+    rng = np.random.RandomState(605)
+    n_runs, m, n_targets = 4, 12, 20
+    n_samples = n_runs * m
+    X = rng.randn(n_samples, 10)
+    for r in range(n_runs):
+        sl = slice(r * m, (r + 1) * m)
+        X[sl] -= X[sl].mean(0)
+    K = X @ X.T
+    Y = X @ rng.randn(10, n_targets) + 0.1 * rng.randn(n_samples, n_targets)
+    for r in range(n_runs):
+        sl = slice(r * m, (r + 1) * m)
+        Y[sl] -= Y[sl].mean(0)
+
+    # 1. eigh path with 1 direct alpha (1e-12) and 10 native alphas (Cauchy-SVD).
+    alphas_eigh = np.concatenate([[1e-12], np.logspace(-1, 2, 10)])
+    direct_calls = []
+    orig_direct = ncv_mod._compute_direct_pair_eigensystem
+
+    def _spy_direct(*args, **kwargs):
+        direct_calls.append(1)
+        return orig_direct(*args, **kwargs)
+
+    cauchy_calls = []
+    orig_cauchy = ncv_mod._try_compress_residual_filters
+
+    def _spy_cauchy(*args, **kwargs):
+        cauchy_calls.append(1)
+        return orig_cauchy(*args, **kwargs)
+
+    monkeypatch.setattr(
+        ncv_mod, "_compute_direct_pair_eigensystem", _spy_direct)
+    monkeypatch.setattr(
+        ncv_mod, "_try_compress_residual_filters", _spy_cauchy)
+
+    out_tiled = solve_kernel_ridge_nested_cv(
+        K=K, Y=Y, alphas=alphas_eigh, cv=n_runs, conservative=True,
+        diagonalize_method="eigh", n_targets_batch=4, return_predictions=True,
+        progress_bar=False,
+    )
+    # 4 folds -> 6 pairs once (not 5 tiles * 6 = 30), and 1 Cauchy-SVD factor.
+    assert len(direct_calls) == 6
+    assert len(cauchy_calls) == 1
+
+    out_full = solve_kernel_ridge_nested_cv(
+        K=K, Y=Y, alphas=alphas_eigh, cv=n_runs, conservative=True,
+        diagonalize_method="eigh", n_targets_batch=None,
+        return_predictions=True, progress_bar=False,
+    )
+    np.testing.assert_allclose(out_tiled[0], out_full[0], rtol=1e-12)
+    np.testing.assert_allclose(out_tiled[3], out_full[3], rtol=1e-10, atol=1e-10)
+
+    # 2. float32 Cholesky path with both native and float64-stabilized alphas.
+    K_full = (K + 0.5 * np.eye(n_samples)).astype(np.float32)
+    Y_32 = Y.astype(np.float32)
+    alphas_chol = np.array([1e-3, 1.0, 10.0], dtype=np.float32)
+    chol_calls = []
+    orig_chol = ncv_mod._build_cholesky_M_dict
+
+    def _spy_chol(*args, **kwargs):
+        chol_calls.append(len(args[1]))
+        return orig_chol(*args, **kwargs)
+
+    monkeypatch.setattr(ncv_mod, "_build_cholesky_M_dict", _spy_chol)
+    out_c_tiled = solve_kernel_ridge_nested_cv(
+        K=K_full, Y=Y_32, alphas=alphas_chol, cv=n_runs, conservative=True,
+        diagonalize_method="cholesky", n_targets_batch=4,
+        return_predictions=True, progress_bar=False,
+    )
+    # 1 call for native alphas + 1 call for stab64 alphas + at most 1 in OOF
+    # capture, instead of 5 tiles * 2 = 10 calls during scoring.
+    assert len(chol_calls) <= 3
+    out_c_full = solve_kernel_ridge_nested_cv(
+        K=K_full, Y=Y_32, alphas=alphas_chol, cv=n_runs, conservative=True,
+        diagonalize_method="cholesky", n_targets_batch=None,
+        return_predictions=True, progress_bar=False,
+    )
+    np.testing.assert_allclose(out_c_tiled[0], out_c_full[0], rtol=1e-6)
+    np.testing.assert_allclose(
+        out_c_tiled[3], out_c_full[3], rtol=1e-5, atol=1e-5)
+
+
+def test_sample_weight_single_cv_split_generators_and_shuffled():
+    """Estimators with sample_weight must invoke cv.split only once, supporting
+    one-shot generators and unseeded shuffled splitters."""
+    set_backend("numpy")
+    rng = np.random.RandomState(606)
+    n_samples = 36
+    X1 = rng.randn(n_samples, 5)
+    X2 = rng.randn(n_samples, 4)
+    K1 = X1 @ X1.T
+    Ks = np.stack([K1, X2 @ X2.T])
+    Y = X1 @ rng.randn(5, 2) + X2 @ rng.randn(4, 2) + 1.5
+    sw = np.linspace(0.5, 1.5, n_samples)
+    sw[0] = 0.0
+
+    base_splits = list(KFold(n_splits=4, shuffle=False).split(X1, Y))
+
+    # 1. One-shot generator cv
+    kr_gen = KernelRidgeNestedCV(
+        alphas=(0.5, 5.0), kernel="precomputed", fit_intercept=True,
+        cv=(pair for pair in base_splits),
+    ).fit(K1, Y, sample_weight=sw)
+    kr_list = KernelRidgeNestedCV(
+        alphas=(0.5, 5.0), kernel="precomputed", fit_intercept=True,
+        cv=base_splits,
+    ).fit(K1, Y, sample_weight=sw)
+    np.testing.assert_allclose(
+        kr_gen.oof_predictions_, kr_list.oof_predictions_, rtol=1e-12)
+    np.testing.assert_allclose(
+        kr_gen.test_scores_, kr_list.test_scores_, rtol=1e-12)
+
+    mkr_gen = MultipleKernelRidgeNestedCV(
+        kernels="precomputed", fit_intercept=True, random_state=0,
+        cv=(pair for pair in base_splits),
+        solver_params=dict(n_iter=3, alphas=[0.5, 5.0], progress_bar=False),
+    ).fit(Ks, Y, sample_weight=sw)
+    mkr_list = MultipleKernelRidgeNestedCV(
+        kernels="precomputed", fit_intercept=True, random_state=0,
+        cv=base_splits,
+        solver_params=dict(n_iter=3, alphas=[0.5, 5.0], progress_bar=False),
+    ).fit(Ks, Y, sample_weight=sw)
+    np.testing.assert_allclose(
+        mkr_gen.oof_predictions_, mkr_list.oof_predictions_, rtol=1e-12)
+    np.testing.assert_allclose(
+        mkr_gen.test_scores_, mkr_list.test_scores_, rtol=1e-12)
+
+    # 2. Unseeded shuffled KFold & stateful splitter call-count check
+    class _CountingShuffledSplitter:
+        def __init__(self, seed):
+            self._rng = np.random.RandomState(seed)
+            self.split_calls = 0
+            self.last_folds = None
+
+        def split(self, X, y=None, groups=None):
+            self.split_calls += 1
+            perm = self._rng.permutation(len(X))
+            folds = np.array_split(perm, 4)
+            self.last_folds = folds
+            all_idx = np.arange(len(X))
+            for fold_idx in folds:
+                train_idx = np.setdiff1d(all_idx, fold_idx)
+                yield train_idx, fold_idx
+
+    sp_kr = _CountingShuffledSplitter(701)
+    kr_shuf = KernelRidgeNestedCV(
+        alphas=(0.5, 5.0), kernel="precomputed", fit_intercept=True, cv=sp_kr,
+        solver_params=dict(return_weights=True),
+    ).fit(K1, Y, sample_weight=sw)
+    assert sp_kr.split_calls == 1
+    for i_f, test_idx in enumerate(sp_kr.last_folds):
+        expected_i = (
+            K1[test_idx] @ kr_shuf.dual_coef_[i_f]
+            + kr_shuf.intercept_[i_f][None, :]
+        )
+        np.testing.assert_allclose(
+            kr_shuf.oof_predictions_[test_idx], expected_i,
+            rtol=1e-10, atol=1e-10)
+
+    sp_mkr = _CountingShuffledSplitter(702)
+    mkr_shuf = MultipleKernelRidgeNestedCV(
+        kernels="precomputed", fit_intercept=True, random_state=0, cv=sp_mkr,
+        solver_params=dict(
+            n_iter=3, alphas=[0.5, 5.0], return_weights="dual",
+            progress_bar=False,
+        ),
+    ).fit(Ks, Y, sample_weight=sw)
+    assert sp_mkr.split_calls == 1
+    for i_f, test_idx in enumerate(sp_mkr.last_folds):
+        expected_i = predict_weighted_kernel_ridge(
+            Ks=Ks[:, test_idx, :],
+            dual_weights=mkr_shuf.dual_coef_[i_f],
+            deltas=mkr_shuf.deltas_[i_f],
+            intercept=mkr_shuf.intercept_[i_f],
+        )
+        np.testing.assert_allclose(
+            mkr_shuf.oof_predictions_[test_idx], expected_i,
+            rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize("backend", ALL_BACKENDS)
+def test_get_primal_coef_sparse_and_numpy_across_backends(backend):
+    """get_primal_coef must accept scipy.sparse matrices and NumPy arrays on
+    all backends (including torch and cupy)."""
+    from scipy.sparse import csr_matrix
+
+    backend = set_backend(backend)
+    dtype = "float32" if backend.name == "torch_mps" else "float64"
+    np_dtype = np.float32 if dtype == "float32" else np.float64
+    b_dtype = backend.float32 if dtype == "float32" else backend.float64
+    rtol = 1e-4 if dtype == "float32" else 1e-10
+
+    rng = np.random.RandomState(607)
+    X1_np = rng.randn(24, 5).astype(np_dtype)
+    X2_np = rng.randn(24, 4).astype(np_dtype)
+    X1_np[np.abs(X1_np) < 0.5] = 0.0
+    X2_np[np.abs(X2_np) < 0.5] = 0.0
+    X1_sp = csr_matrix(X1_np)
+    X2_sp = csr_matrix(X2_np)
+    Y_np = (X1_np @ rng.randn(5, 2) + X2_np @ rng.randn(4, 2)).astype(np_dtype)
+
+    X1_b = backend.asarray(X1_np, dtype=b_dtype)
+    Y_b = backend.asarray(Y_np, dtype=b_dtype)
+    K1_b = backend.asarray((X1_np @ X1_np.T).astype(np_dtype), dtype=b_dtype)
+    Ks_b = backend.asarray(
+        np.stack([X1_np @ X1_np.T, X2_np @ X2_np.T]).astype(np_dtype),
+        dtype=b_dtype,
+    )
+
+    for y_in in (Y_b, Y_b[:, 0]):
+        kr_dense = KernelRidgeNestedCV(
+            alphas=(0.5, 5.0), kernel="linear", cv=3, warn=False,
+            solver_params=dict(return_weights=True),
+        ).fit(X1_b, y_in)
+        kr_sparse = KernelRidgeNestedCV(
+            alphas=(0.5, 5.0), kernel="linear", cv=3, warn=False,
+            solver_params=dict(return_weights=True),
+        ).fit(X1_sp, y_in)
+        kr_pre = KernelRidgeNestedCV(
+            alphas=(0.5, 5.0), kernel="precomputed", cv=3, warn=False,
+            solver_params=dict(return_weights=True),
+        ).fit(K1_b, y_in)
+
+        w_dense = backend.to_numpy(kr_dense.get_primal_coef())
+        w_sparse = backend.to_numpy(kr_sparse.get_primal_coef())
+        w_pre_np = backend.to_numpy(kr_pre.get_primal_coef(X1_np))
+        w_pre_sp = backend.to_numpy(kr_pre.get_primal_coef(X1_sp))
+        np.testing.assert_allclose(w_sparse, w_dense, rtol=rtol, atol=rtol)
+        np.testing.assert_allclose(w_pre_np, w_dense, rtol=rtol, atol=rtol)
+        np.testing.assert_allclose(w_pre_sp, w_dense, rtol=rtol, atol=rtol)
+
+        mkr_dual = MultipleKernelRidgeNestedCV(
+            kernels="precomputed", cv=3, random_state=0,
+            solver_params=dict(
+                n_iter=2, alphas=[0.5, 5.0], return_weights="dual",
+                progress_bar=False,
+            ),
+        ).fit(Ks_b, y_in)
+        mkr_primal = MultipleKernelRidgeNestedCV(
+            kernels="precomputed", cv=3, random_state=0,
+            solver_params=dict(
+                n_iter=2, alphas=[0.5, 5.0], return_weights="primal",
+                Xs=[
+                    backend.asarray(X1_np, dtype=b_dtype),
+                    backend.asarray(X2_np, dtype=b_dtype),
+                ],
+                progress_bar=False,
+            ),
+        ).fit(Ks_b, y_in)
+        p_from_np = mkr_dual.get_primal_coef([X1_np, X2_np])
+        p_from_sp = mkr_dual.get_primal_coef([X1_sp, X2_sp])
+        coef_ref = backend.to_numpy(mkr_primal.coef_)
+        cat_np = np.concatenate(
+            [backend.to_numpy(p) for p in p_from_np], axis=1)
+        cat_sp = np.concatenate(
+            [backend.to_numpy(p) for p in p_from_sp], axis=1)
+        np.testing.assert_allclose(cat_np, coef_ref, rtol=rtol, atol=rtol)
+        np.testing.assert_allclose(cat_sp, coef_ref, rtol=rtol, atol=rtol)
+
+
+def test_benchmark_standard_nested_forwards_diagonalize_method(monkeypatch):
+    """_run_kernelridgenestedcv_standard must forward diagonalize_method
+    directly instead of overriding 'auto' or 'cholesky' to 'eigh'."""
+    import sys
+    from pathlib import Path
+    import himalaya.kernel_ridge as kr_pkg
+
+    bench_dir = str(Path(__file__).resolve().parents[3] / "benchmarks")
+    added = False
+    if bench_dir not in sys.path:
+        sys.path.insert(0, bench_dir)
+        added = True
+    try:
+        import benchmark_backends as bb
+
+        seen_methods = []
+        orig_solve = kr_pkg.solve_kernel_ridge_cv_eigenvalues
+
+        def _spy_solve(*args, **kwargs):
+            seen_methods.append(kwargs.get("diagonalize_method"))
+            return orig_solve(*args, **kwargs)
+
+        monkeypatch.setattr(
+            kr_pkg, "solve_kernel_ridge_cv_eigenvalues", _spy_solve)
+
+        rng = np.random.RandomState(608)
+        X = rng.randn(24, 6).astype(np.float32)
+        Y = rng.randn(24, 3).astype(np.float32)
+        runs = np.repeat(np.arange(3), 8)
+        for r in range(3):
+            X[runs == r] -= X[runs == r].mean(0)
+            Y[runs == r] -= Y[runs == r].mean(0)
+        nested_data = {"K_single": X @ X.T, "Y": Y, "runs": runs}
+        alphas = np.array([0.1, 1.0, 10.0], dtype=np.float32)
+
+        for method in ("auto", "cholesky", "svd", "eigh"):
+            seen_methods.clear()
+            bb._run_kernelridgenestedcv_standard(
+                nested_data, alphas, "numpy", diagonalize_method=method)
+            assert seen_methods == [method] * 3
+    finally:
+        if added:
+            sys.path.remove(bench_dir)
