@@ -391,7 +391,7 @@ def _center_kernel_for_intercept(K_raw, dtype, device, backend):
     return K_c, r_c, r_c_64
 
 
-def _eigh_work_64(A_64, backend_name):
+def _eigh_work_64(A_64, backend_name, eps=None):
     """Eigendecompose symmetric float64 work matrix and clip PSD roundoff."""
     if backend_name == "numpy":
         ev_64, V_64 = np.linalg.eigh(A_64)
@@ -407,11 +407,10 @@ def _eigh_work_64(A_64, backend_name):
     else:  # pragma: no cover
         raise NotImplementedError(f"Unsupported backend {backend_name!r}.")
 
+    eff_eps = float(np.finfo(np.float64).eps) if eps is None else float(eps)
     max_ev = float(np.max(np.abs(ev_np))) if len(ev_np) > 0 else 0.0
     min_ev_raw = float(ev_np[0]) if len(ev_np) > 0 else 0.0
-    psd_tol = (
-        _PSD_ROUNDOFF_EPS_FACTOR * float(np.finfo(np.float64).eps) * max_ev
-    )
+    psd_tol = _PSD_ROUNDOFF_EPS_FACTOR * eff_eps * max_ev
     if min_ev_raw < 0.0 and min_ev_raw >= -psd_tol:
         if backend_name == "numpy":
             ev_64 = np.clip(ev_64, 0.0, None)
@@ -945,7 +944,7 @@ def _score_direct_fold_alphas(
         K_raw, direct_indices, alphas_np, Y, layout, fit_intercept, is_l2,
         is_r2, conservative, score_func, scores_mean_acc, t_tile,
         inner_pos_j_for_i, inner_pos_i_for_j, col_range_start, col_range_stop,
-        n_targets_batch, Y_in_cpu, device, backend):
+        n_targets_batch, Y_in_cpu, device, backend, eps=None):
     """Score ultra-ill-conditioned alphas via direct float64 pair solves."""
     if len(direct_indices) == 0:
         return
@@ -988,7 +987,7 @@ def _score_direct_fold_alphas(
             K_tt = K_tt - r_tr[:, None] - r_tr[None, :] + r_all
             K_tt = 0.5 * (K_tt + K_tt.T)
             K_st = K_st - K_st.mean(1)[:, None] - r_tr[None, :] + r_all
-        ev_tt, min_ev_raw, V_tt = _eigh_work_64(K_tt, backend.name)
+        ev_tt, min_ev_raw, V_tt = _eigh_work_64(K_tt, backend.name, eps=eps)
         ev_tt, V_tt = _filter_direct_eigh_64(
             ev_tt, min_ev_raw, V_tt, backend.name)
         if fit_intercept:
@@ -1443,7 +1442,7 @@ def solve_multiple_kernel_ridge_nested_cv(
         # Optional Cholesky path when explicitly requested or selected by
         # "auto" on CUDA with few active well-conditioned positive alphas.
         used_cholesky = False
-        cholesky_blocked_by_kappa = False
+        need_f64_eigh = False
         chol_any_f64 = False
         chol_K_g = None
         chol_K_64 = None
@@ -1453,73 +1452,91 @@ def solve_multiple_kernel_ridge_nested_cv(
         s_K_chol = 0.0
         alphas_positive = bool(
             np.all(np.isfinite(alphas_np)) and np.all(alphas_np > 0))
-        if diagonalize_method in ("cholesky", "auto") and alphas_positive:
+        if is_float32 or (
+                diagonalize_method in ("cholesky", "auto")
+                and alphas_positive):
             s_K_est = _safe_frobenius_norm(K_work)
             z_thresh_est = (
                 _NEUMANN_THRESHOLD_FACTOR * s_K_est / eps
                 if s_K_est > 0.0 else np.inf
             )
-            active_mask_cand = alphas_np < z_thresh_est
-            unique_active_a = np.unique(alphas_np[active_mask_cand])
-            if _should_try_cholesky_nested(
-                    diagonalize_method, alphas_positive, unique_active_a,
-                    s_K_est, n_samples, is_float32, backend.name):
-                if len(unique_active_a) == 0:
-                    chol_K_g = K_work
-                    psd_ok = True
-                else:
-                    chol_gauge = (
-                        (float(s_K_est) / float(n_samples))
-                        if (fit_intercept and s_K_est > 0.0)
-                        else 0.0
-                    )
-                    chol_K_g = (
-                        K_work + chol_gauge if chol_gauge != 0.0 else K_work
-                    )
-                    min_a = float(np.min(unique_active_a))
-                    need_cond_64 = bool(
-                        s_K_est > 0.0
-                        and ((s_K_est + min_a) / min_a
-                             > _FLOAT64_DIRECT_SOLVE_KAPPA)
-                    )
-                    chol_any_f64 = bool(
-                        is_float32
-                        and s_K_est > 0.0
-                        and ((s_K_est + min_a) / min_a
-                             > _FLOAT32_CHOLESKY_STABILIZE_KAPPA)
-                    )
-                    if need_cond_64:
-                        chol_K_64 = _to_float64_work(chol_K_g, backend)
-                        cond_shift = (
-                            min_a
-                            - (s_K_est + min_a) / _FLOAT64_DIRECT_SOLVE_KAPPA
-                        )
-                        psd_ok = _check_cholesky_psd_64(
-                            chol_K_64, cond_shift, backend.name)
-                        if not psd_ok and is_float32:
-                            cholesky_blocked_by_kappa = True
-                    elif chol_any_f64:
-                        chol_K_64 = _to_float64_work(chol_K_g, backend)
-                        psd_ok = _check_cholesky_psd_64(
-                            chol_K_64, 0.5 * min_a, backend.name)
+            pos_active_a = alphas_np[
+                (alphas_np > 0)
+                & np.isfinite(alphas_np)
+                & (alphas_np < z_thresh_est)
+            ]
+            need_f64_eigh = bool(
+                is_float32
+                and diagonalize_method != "svd"
+                and len(pos_active_a) > 0
+                and s_K_est > 0.0
+                and ((s_K_est + float(np.min(pos_active_a)))
+                     / float(np.min(pos_active_a))
+                     > _FLOAT32_STABILIZE_KAPPA)
+            )
+            if diagonalize_method in ("cholesky", "auto") and alphas_positive:
+                active_mask_cand = alphas_np < z_thresh_est
+                unique_active_a = np.unique(alphas_np[active_mask_cand])
+                if _should_try_cholesky_nested(
+                        diagonalize_method, alphas_positive, unique_active_a,
+                        s_K_est, n_samples, is_float32, backend.name):
+                    if len(unique_active_a) == 0:
+                        chol_K_g = K_work
+                        psd_ok = True
                     else:
-                        chol_ws = _make_cholesky_workspace(chol_K_g, backend)
-                        psd_ok = (
-                            chol_ws is not None
-                            and chol_ws["check_psd"](chol_K_g, 0.5 * min_a)
+                        chol_gauge = (
+                            (float(s_K_est) / float(n_samples))
+                            if (fit_intercept and s_K_est > 0.0)
+                            else 0.0
                         )
-                if psd_ok:
-                    used_cholesky = True
-                    s_K_chol = s_K_est
-                    chol_stab64 = np.zeros(n_alphas_cur, dtype=bool)
-                    for a_i in np.flatnonzero(active_mask_cand):
-                        a_val = float(alphas_np[a_i])
-                        chol_stab64[int(a_i)] = bool(
+                        chol_K_g = (
+                            K_work + chol_gauge if chol_gauge != 0.0
+                            else K_work
+                        )
+                        min_a = float(np.min(unique_active_a))
+                        need_cond_64 = bool(
+                            s_K_est > 0.0
+                            and ((s_K_est + min_a) / min_a
+                                 > _FLOAT64_DIRECT_SOLVE_KAPPA)
+                        )
+                        chol_any_f64 = bool(
                             is_float32
                             and s_K_est > 0.0
-                            and ((s_K_est + a_val) / a_val
+                            and ((s_K_est + min_a) / min_a
                                  > _FLOAT32_CHOLESKY_STABILIZE_KAPPA)
                         )
+                        if need_cond_64:
+                            chol_K_64 = _to_float64_work(chol_K_g, backend)
+                            cond_shift = (
+                                min_a
+                                - (s_K_est + min_a)
+                                / _FLOAT64_DIRECT_SOLVE_KAPPA
+                            )
+                            psd_ok = _check_cholesky_psd_64(
+                                chol_K_64, cond_shift, backend.name)
+                        elif chol_any_f64:
+                            chol_K_64 = _to_float64_work(chol_K_g, backend)
+                            psd_ok = _check_cholesky_psd_64(
+                                chol_K_64, 0.5 * min_a, backend.name)
+                        else:
+                            chol_ws = _make_cholesky_workspace(
+                                chol_K_g, backend)
+                            psd_ok = (
+                                chol_ws is not None
+                                and chol_ws["check_psd"](chol_K_g, 0.5 * min_a)
+                            )
+                    if psd_ok:
+                        used_cholesky = True
+                        s_K_chol = s_K_est
+                        chol_stab64 = np.zeros(n_alphas_cur, dtype=bool)
+                        for a_i in np.flatnonzero(active_mask_cand):
+                            a_val = float(alphas_np[a_i])
+                            chol_stab64[int(a_i)] = bool(
+                                is_float32
+                                and s_K_est > 0.0
+                                and ((s_K_est + a_val) / a_val
+                                     > _FLOAT32_CHOLESKY_STABILIZE_KAPPA)
+                            )
 
         ev = ev_np = U_raw = U = U_pad = U_64 = U_pad_64 = None
         ev_64_pre = U_64_pre = None
@@ -1533,10 +1550,10 @@ def solve_multiple_kernel_ridge_nested_cv(
             scores_mean_acc[:, :, :] = 0
             if not used_cholesky:
                 chol_K_g = chol_K_64 = chol_ws = chol_eye_n = None
-                if cholesky_blocked_by_kappa:
+                if need_f64_eigh:
                     K_work_64 = _to_float64_work(K_work, backend)
                     ev_64_pre, min_ev_raw_64, U_64_pre = _eigh_work_64(
-                        K_work_64, backend.name)
+                        K_work_64, backend.name, eps=eps)
                     del K_work_64
                     ev_np = np.asarray(
                         backend.to_numpy(ev_64_pre), dtype=np.float64)
@@ -1608,15 +1625,10 @@ def solve_multiple_kernel_ridge_nested_cv(
                     a_rem = alphas_np[rem]
                     kappa_rem = (a_rem + max_ev) / (a_rem + min_ev_pos)
                     direct_mask[rem] = kappa_rem > _FLOAT64_DIRECT_SOLVE_KAPPA
-                    stab_thresh = (
-                        _FLOAT32_CHOLESKY_STABILIZE_KAPPA
-                        if cholesky_blocked_by_kappa
-                        else _FLOAT32_STABILIZE_KAPPA
-                    )
                     stab64_mask[rem] = (
                         (~direct_mask[rem])
                         & is_float32
-                        & (kappa_rem > stab_thresh)
+                        & (kappa_rem > _FLOAT32_STABILIZE_KAPPA)
                     )
 
             native_mask = (
@@ -2307,7 +2319,8 @@ def solve_multiple_kernel_ridge_nested_cv(
                             inner_pos_i_for_j=inner_pos_i_for_j,
                             col_range_start=0, col_range_stop=n_targets,
                             n_targets_batch=n_targets_batch,
-                            Y_in_cpu=Y_in_cpu, device=device, backend=backend)
+                            Y_in_cpu=Y_in_cpu, device=device, backend=backend,
+                            eps=eps)
 
                     # 3. Native-precision alphas, streamed per n_alphas_batch.
                     for ab0 in range(0, len(native_indices), n_alphas_batch):
@@ -2441,7 +2454,7 @@ def solve_multiple_kernel_ridge_nested_cv(
                                     col_range_stop=c_sl.stop,
                                     n_targets_batch=w,
                                     Y_in_cpu=Y_in_cpu, device=device,
-                                    backend=backend)
+                                    backend=backend, eps=eps)
                             UtY_tile = (
                                 UtY_b[:, t0:t1] if UtY_b is not None else None
                             )
@@ -2614,6 +2627,7 @@ def solve_multiple_kernel_ridge_nested_cv(
                 Y_in_cpu=Y_in_cpu,
                 device=device,
                 backend=backend,
+                eps=eps,
             )
 
         ev = U_raw = U = U_pad = U_64 = U_pad_64 = None
@@ -2721,7 +2735,7 @@ def _capture_joint_oof_for_candidate(
         K_raw, K_work, r_c, r_c_64, s_K, is_float32, dtype, chol_K_64,
         chol_ws, chol_eye_n, ev, ev_np, U, U_64, cached_UtY_full,
         outer_fold_M_ii_inv, Y, oof_joint, intercept, fit_intercept, layout,
-        n_targets_batch_refit, Y_in_cpu, device, backend):
+        n_targets_batch_refit, Y_in_cpu, device, backend, eps=None):
     """Compute Y_i - R_i^{(-i)} for targets whose inner CV improved on gamma."""
     V = layout["n_splits"]
     n_samples = Y.shape[0]
@@ -2837,7 +2851,7 @@ def _capture_joint_oof_for_candidate(
                                 - r_tr_64[None, :] + r_all
                             )
                         ev_tr, min_ev_raw, V_tr = _eigh_work_64(
-                            K_tt, backend.name)
+                            K_tt, backend.name, eps=eps)
                         ev_tr, V_tr = _filter_direct_eigh_64(
                             ev_tr, min_ev_raw, V_tr, backend.name)
                         if fit_intercept:
@@ -3098,45 +3112,60 @@ def _compute_post_loop_outer_outputs(
         )
 
         used_post_chol = False
-        post_chol_blocked_by_kappa = False
+        need_f64_post_eigh = False
         post_chol_dict = None
-        if diagonalize_method in ("cholesky", "auto") and alphas_pos_ii:
+        if is_float32 or (
+                diagonalize_method in ("cholesky", "auto")
+                and alphas_pos_ii):
             s_K_est = _safe_frobenius_norm(K_work)
             z_thresh_est = (
                 _NEUMANN_THRESHOLD_FACTOR * s_K_est / eps
                 if s_K_est > 0.0 else np.inf
             )
-            active_win_a = all_win_a[all_win_a < z_thresh_est]
-            if _should_try_cholesky_nested(
-                    diagonalize_method, alphas_pos_ii, active_win_a, s_K_est,
-                    n_samples, is_float32, backend.name):
-                post_chol_dict = _build_cholesky_M_dict(
-                    K_work, active_win_a, s_K_est, is_float32, dtype, device,
-                    backend, center_M=fit_intercept)
-                if post_chol_dict is not None:
-                    used_post_chol = True
-                    s_K = s_K_est
-                    zero_order_thresh = z_thresh_est
-                    ev = ev_np = U_raw = U = None
-                    too_small_thresh = None
-                    max_ev = min_ev_pos = 0.0
-                elif (is_float32 and len(active_win_a) > 0 and s_K_est > 0.0
-                      and ((s_K_est + float(np.min(active_win_a)))
-                           / float(np.min(active_win_a))
-                           > _FLOAT64_DIRECT_SOLVE_KAPPA)):
-                    post_chol_blocked_by_kappa = True
+            pos_win_a = all_win_a[
+                (all_win_a > 0)
+                & np.isfinite(all_win_a)
+                & (all_win_a < z_thresh_est)
+            ]
+            need_f64_post_eigh = bool(
+                is_float32
+                and eig_method != "svd"
+                and len(pos_win_a) > 0
+                and s_K_est > 0.0
+                and ((s_K_est + float(np.min(pos_win_a)))
+                     / float(np.min(pos_win_a))
+                     > _FLOAT32_STABILIZE_KAPPA)
+            )
+            if diagonalize_method in ("cholesky", "auto") and alphas_pos_ii:
+                active_win_a = all_win_a[all_win_a < z_thresh_est]
+                if _should_try_cholesky_nested(
+                        diagonalize_method, alphas_pos_ii, active_win_a,
+                        s_K_est, n_samples, is_float32, backend.name):
+                    post_chol_dict = _build_cholesky_M_dict(
+                        K_work, active_win_a, s_K_est, is_float32, dtype,
+                        device, backend, center_M=fit_intercept)
+                    if post_chol_dict is not None:
+                        used_post_chol = True
+                        s_K = s_K_est
+                        zero_order_thresh = z_thresh_est
+                        ev = ev_np = U_raw = U = None
+                        too_small_thresh = None
+                        max_ev = min_ev_pos = 0.0
 
         U_64 = None
         if not used_post_chol:
-            if post_chol_blocked_by_kappa:
+            if need_f64_post_eigh:
                 K_work_64 = _to_float64_work(K_work, backend)
                 ev_64_p, min_ev_raw_64, U_64_p = _eigh_work_64(
-                    K_work_64, backend.name)
+                    K_work_64, backend.name, eps=eps)
                 del K_work_64
                 ev_np = np.asarray(backend.to_numpy(ev_64_p), dtype=np.float64)
                 ev = backend.asarray(ev_np, dtype=dtype, device=device)
                 U_raw = backend.asarray(U_64_p, dtype=dtype, device=device)
-                U_64 = U_64_p - U_64_p.mean(0)[None, :] if fit_intercept else U_64_p
+                U_64 = (
+                    U_64_p - U_64_p.mean(0)[None, :]
+                    if fit_intercept else U_64_p
+                )
                 too_small_thresh = (
                     -2.0 * min_ev_raw_64 if min_ev_raw_64 < 0.0 else None
                 )
@@ -3150,7 +3179,7 @@ def _compute_post_loop_outer_outputs(
             if fit_intercept and len(ev_np) > 1:
                 u_mean_np = np.asarray(
                     backend.to_numpy(
-                        U_64_p.mean(0) if post_chol_blocked_by_kappa
+                        U_64_p.mean(0) if need_f64_post_eigh
                         else U_raw.mean(0)),
                     dtype=np.float64,
                 )
@@ -3341,7 +3370,7 @@ def _compute_post_loop_outer_outputs(
                                     - r_tr_64[None, :] + r_all
                                 )
                             ev_tr, min_ev_raw, V_tr = _eigh_work_64(
-                                K_tt, backend.name)
+                                K_tt, backend.name, eps=eps)
                             ev_tr, V_tr = _filter_direct_eigh_64(
                                 ev_tr, min_ev_raw, V_tr, backend.name)
                             if fit_intercept:
