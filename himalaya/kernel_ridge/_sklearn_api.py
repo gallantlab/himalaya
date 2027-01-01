@@ -1245,8 +1245,10 @@ class KernelRidgeNestedCV(KernelRidge):
     """Kernel ridge regression with closed-form nested cross-validation.
 
     Evaluates nested leave-one-fold-out cross-validation over ``alphas`` in
-    closed form, using a single kernel decomposition across all outer and inner
-    folds instead of ``n_splits * (n_splits - 1)`` inner decompositions.
+    closed form using symmetric fold-pair sharing [1]_ and the block-Woodbury
+    residual identity [2]_, requiring a single kernel decomposition across all
+    outer and inner folds instead of ``n_splits * (n_splits - 1)`` inner
+    decompositions.
 
     Parameters
     ----------
@@ -1320,6 +1322,15 @@ class KernelRidgeNestedCV(KernelRidge):
 
     dtype_ : str
         Dtype of input data.
+
+    References
+    ----------
+    .. [1] Schuler, A., & Hines, O. J. (2026). Faster nested cross-validation.
+       arXiv. https://doi.org/10.48550/arXiv.2612.41602
+
+    .. [2] Cao, S., & Stringer, A. (2026). Fast computation of nested
+       cross-validation for penalized regression. arXiv.
+       https://doi.org/10.48550/arXiv.2609.04126
 
     Examples
     --------
@@ -1662,10 +1673,10 @@ class MultipleKernelRidgeNestedCV(_BaseWeightedKernelRidge):
     cross-validation.
 
     Evaluates nested leave-one-fold-out cross-validation in closed form using
-    the block-Woodbury / Schur-complement identity of Cao & Stringer (2026)
-    and symmetric pair sharing of Schuler & Hines (2026). Each hyperparameter
-    candidate ``gamma`` requires only one kernel decomposition on all samples
-    instead of ``n_splits * (n_splits - 1)`` inner-fold decompositions.
+    symmetric fold-pair sharing [1]_ and the block-Woodbury / Schur-complement
+    residual identity [2]_. Each hyperparameter candidate ``gamma`` requires
+    only one kernel decomposition on all samples instead of
+    ``n_splits * (n_splits - 1)`` inner-fold decompositions.
 
     Parameters
     ----------
@@ -1755,6 +1766,15 @@ class MultipleKernelRidgeNestedCV(_BaseWeightedKernelRidge):
 
     dtype_ : str
         Dtype of input data.
+
+    References
+    ----------
+    .. [1] Schuler, A., & Hines, O. J. (2026). Faster nested cross-validation.
+       arXiv. https://doi.org/10.48550/arXiv.2612.41602
+
+    .. [2] Cao, S., & Stringer, A. (2026). Fast computation of nested
+       cross-validation for penalized regression. arXiv.
+       https://doi.org/10.48550/arXiv.2609.04126
 
     Examples
     --------

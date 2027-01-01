@@ -1158,13 +1158,12 @@ def solve_multiple_kernel_ridge_nested_cv(
     """Solve nested leave-one-fold-out cross-validation for multiple-kernel
     ridge regression in closed form.
 
-    Uses the block-Woodbury / Schur-complement identity of Cao & Stringer
-    (2026) together with symmetric inner/outer fold pair sharing of Schuler &
-    Hines (2026). Each hyperparameter candidate ``gamma`` requires only a
-    single decomposition of the full ``(n_samples, n_samples)`` kernel instead
-    of ``V * (V - 1)`` inner-fold decompositions, while producing results
-    numerically identical to running ``MultipleKernelRidgeCV`` inside an outer
-    cross-validation loop.
+    Uses symmetric inner/outer fold pair sharing [1]_ together with the
+    block-Woodbury / Schur-complement residual identity [2]_. Each
+    hyperparameter candidate ``gamma`` requires only a single decomposition of
+    the full ``(n_samples, n_samples)`` kernel instead of ``V * (V - 1)``
+    inner-fold decompositions, while producing results numerically identical to
+    running ``MultipleKernelRidgeCV`` inside an outer cross-validation loop.
 
     Parameters
     ----------
@@ -1287,6 +1286,15 @@ def solve_multiple_kernel_ridge_nested_cv(
     intercept : array of shape (n_splits, n_targets)
         Outer-fold intercepts on CPU memory. Only returned if
         ``fit_intercept=True``.
+
+    References
+    ----------
+    .. [1] Schuler, A., & Hines, O. J. (2026). Faster nested cross-validation.
+       arXiv. https://doi.org/10.48550/arXiv.2612.41602
+
+    .. [2] Cao, S., & Stringer, A. (2026). Fast computation of nested
+       cross-validation for penalized regression. arXiv.
+       https://doi.org/10.48550/arXiv.2609.04126
     """
     backend = get_backend()
     if outer_score_func is None:
@@ -3779,6 +3787,10 @@ def solve_kernel_ridge_nested_cv(
     """Solve nested leave-one-fold-out cross-validation for single-kernel
     ridge regression in closed form.
 
+    Uses symmetric fold-pair sharing [1]_ and the block-Woodbury residual
+    identity [2]_ so that all outer and inner folds share a single
+    decomposition of ``K``.
+
     Parameters
     ----------
     K : array of shape (n_samples, n_samples)
@@ -3841,6 +3853,15 @@ def solve_kernel_ridge_nested_cv(
     intercept : array of shape (n_splits, n_targets)
         Outer-fold intercepts on CPU memory. Only returned if
         ``fit_intercept=True``.
+
+    References
+    ----------
+    .. [1] Schuler, A., & Hines, O. J. (2026). Faster nested cross-validation.
+       arXiv. https://doi.org/10.48550/arXiv.2612.41602
+
+    .. [2] Cao, S., & Stringer, A. (2026). Fast computation of nested
+       cross-validation for penalized regression. arXiv.
+       https://doi.org/10.48550/arXiv.2609.04126
     """
     backend = get_backend()
     K = backend.asarray(K)
