@@ -91,7 +91,8 @@ def _reference_nested_mkr(
         Ks, Y, n_iter, alphas, cv, groups=None, fit_intercept=False,
         split=False, score_func=l2_neg_loss, outer_score_func=None,
         return_weights=None, Xs=None, local_alpha=True, conservative=False,
-        jitter_alphas=False, random_state=0, diagonalize_method="eigh"):
+        jitter_alphas=False, random_state=0, diagonalize_method="eigh",
+        n_alphas_batch=None):
     """Explicit outer-loop reference using himalaya's standard MKR solver."""
     backend = set_backend(Ks if isinstance(Ks, str) else get_backend_name())
     splits = _outer_inner_splits(cv, Y, groups=groups)
@@ -145,6 +146,7 @@ def _reference_nested_mkr(
             random_state=random_state, progress_bar=False,
             conservative=conservative, fit_intercept=fit_intercept,
             return_alphas=True, diagonalize_method=diagonalize_method,
+            n_alphas_batch=n_alphas_batch,
         )
         d_i, w_tr, cv_i, a_i = out[:4]
         b0_i = out[4] if fit_intercept else None
@@ -1272,6 +1274,8 @@ def test_nested_cv_auto_cholesky_heuristic_and_docstrings():
         "cholesky", False, a_few, 100.0, 256, True, "torch_cuda")
     assert _should_try_cholesky_nested(
         "cholesky", True, a_many, 1e8, 64, True, "numpy")
+    assert not _should_try_cholesky_nested(
+        "auto", True, a_small, 1e8, 256, False, "torch_cuda")
 
     # "auto" selects Cholesky only on CUDA with n >= 128, <= 5 active
     # well-conditioned positive alphas
@@ -1409,3 +1413,512 @@ def test_solve_multiple_kernel_ridge_nested_cv_cholesky_float32_stabilization(
             )
             np.testing.assert_allclose(
                 backend.to_numpy(out_ex[3]), ref_ex[3], rtol=5e-3, atol=1e-2)
+
+
+@pytest.mark.parametrize("fit_intercept", [False, True])
+@pytest.mark.parametrize("has_zero", [False, True])
+@pytest.mark.parametrize("backend", ALL_BACKENDS)
+def test_nested_cv_estimators_sample_weight_fixes(
+        backend, fit_intercept, has_zero):
+    """Verify sample_weight intercept unscaling, zero-weight OOF predictions,
+    unscaled outer test_scores_, positional fit/fit_predict args, and
+    return_weights='primal' scaling."""
+    backend = set_backend(backend)
+    rng = np.random.RandomState(202)
+    n_samples, n_targets = 48, 3
+    X1 = rng.randn(n_samples, 30)
+    X2 = rng.randn(n_samples, 25)
+    K1 = X1 @ X1.T
+    K2 = X2 @ X2.T
+    Ks_np = np.stack([K1, K2])
+    K_np = K1 + K2
+    offset = 10.0 if fit_intercept else 0.0
+    Y_np = (
+        X1 @ (rng.randn(30, n_targets) / np.sqrt(30))
+        + X2 @ (rng.randn(25, n_targets) / np.sqrt(25))
+        + offset
+        + 0.2 * rng.randn(n_samples, n_targets)
+    )
+    w_np = rng.uniform(0.4, 2.5, size=n_samples)
+    if has_zero:
+        w_np[0] = 0.0
+        w_np[15] = 0.0
+        w_np[35] = 0.0
+
+    dtype = np.float32 if backend.name == "torch_mps" else np.float64
+    b_dtype = backend.float32 if backend.name == "torch_mps" else backend.float64
+    rtol = 2e-3 if dtype == np.float32 else 1e-9
+    atol = 2e-2 if dtype == np.float32 else 1e-9
+
+    K_b = backend.asarray(K_np.astype(dtype), dtype=b_dtype)
+    Ks_b = backend.asarray(Ks_np.astype(dtype), dtype=b_dtype)
+    Y_b = backend.asarray(Y_np.astype(dtype), dtype=b_dtype)
+    w_b = backend.asarray(w_np.astype(dtype), dtype=b_dtype)
+    alphas = np.array([0.5, 5.0, 50.0], dtype=dtype)
+    folds = [test_idx for _, test_idx in KFold(n_splits=4).split(Y_np)]
+
+    # 1. KernelRidgeNestedCV positional sample_weight vs keyword, intercept,
+    # zero-weight OOF predictions, and unscaled outer test_scores_.
+    kr_kw = KernelRidgeNestedCV(
+        alphas=alphas, kernel="precomputed", cv=4, fit_intercept=fit_intercept,
+        solver_params=dict(return_weights=True, return_predictions=True),
+    ).fit(K_b, Y_b, sample_weight=w_b)
+    kr_pos = KernelRidgeNestedCV(
+        alphas=alphas, kernel="precomputed", cv=4, fit_intercept=fit_intercept,
+        solver_params=dict(return_weights=True, return_predictions=True),
+    ).fit(K_b, Y_b, w_b)
+    oof_pos = KernelRidgeNestedCV(
+        alphas=alphas, kernel="precomputed", cv=4, fit_intercept=fit_intercept,
+        solver_params=dict(return_weights=True, return_predictions=True),
+    ).fit_predict(K_b, Y_b, w_b)
+
+    oof_kr = backend.to_numpy(kr_kw.oof_predictions_)
+    ts_kr = backend.to_numpy(kr_kw.test_scores_)
+    dw_kr = backend.to_numpy(kr_kw.dual_coef_)
+    np.testing.assert_allclose(
+        backend.to_numpy(kr_pos.oof_predictions_), oof_kr, rtol=rtol, atol=atol)
+    np.testing.assert_allclose(
+        backend.to_numpy(oof_pos), oof_kr, rtol=rtol, atol=atol)
+
+    # Without user return_predictions / return_weights, test_scores_ still
+    # matches unscaled predictions and dual_coef_ is not leaked on zero weights.
+    kr_nopred = KernelRidgeNestedCV(
+        alphas=alphas, kernel="precomputed", cv=4, fit_intercept=fit_intercept,
+        solver_params=dict(return_predictions=False, return_weights=False),
+    ).fit(K_b, Y_b, sample_weight=w_b)
+    assert kr_nopred.oof_predictions_ is None
+    assert not hasattr(kr_nopred, "dual_coef_")
+    np.testing.assert_allclose(
+        backend.to_numpy(kr_nopred.test_scores_), ts_kr, rtol=rtol, atol=atol)
+
+    for i_f, test_idx in enumerate(folds):
+        pred_i = K_np[test_idx] @ dw_kr[i_f]
+        if fit_intercept:
+            pred_i = pred_i + backend.to_numpy(kr_kw.intercept_[i_f])[None, :]
+        np.testing.assert_allclose(oof_kr[test_idx], pred_i, rtol=rtol, atol=atol)
+        sc_exp = backend.to_numpy(
+            r2_score(backend.asarray(Y_np[test_idx].astype(dtype)),
+                     backend.asarray(oof_kr[test_idx].astype(dtype)))
+        )
+        np.testing.assert_allclose(ts_kr[i_f], sc_exp, rtol=rtol, atol=atol)
+
+    # 2. MultipleKernelRidgeNestedCV: non-unit-sum n_iter best_alphas_,
+    # split=False/True with sample_weight + fit_intercept, and primal weights.
+    gammas = np.array([[2.0, 3.0], [1.0, 0.5]], dtype=dtype)
+    for sp_flag in (False, True):
+        mkr = MultipleKernelRidgeNestedCV(
+            kernels="precomputed", cv=4, fit_intercept=fit_intercept,
+            solver_params=dict(
+                n_iter=gammas, alphas=alphas, split=sp_flag,
+                return_weights="dual", return_predictions=True,
+                return_alphas=False, progress_bar=False,
+            ),
+        ).fit(Ks_b, Y_b, w_b)
+        ba_np = backend.to_numpy(mkr.best_alphas_)
+        assert np.all(np.isin(np.round(ba_np, 4), np.round(alphas, 4)))
+
+        oof_mkr = backend.to_numpy(mkr.oof_predictions_)
+        ts_mkr = backend.to_numpy(mkr.test_scores_)
+        dw_mkr = backend.to_numpy(mkr.dual_coef_)
+        deltas_mkr = backend.to_numpy(mkr.deltas_)
+        for i_f, test_idx in enumerate(folds):
+            exp_d = np.exp(deltas_mkr[i_f])
+            split_exp = (Ks_np[:, test_idx, :] @ dw_mkr[i_f]) * exp_d[:, None, :]
+            if sp_flag:
+                np.testing.assert_allclose(
+                    oof_mkr[:, test_idx, :], split_exp, rtol=rtol, atol=atol)
+                y_eval = Y_np[test_idx]
+                if fit_intercept:
+                    y_eval = y_eval - backend.to_numpy(
+                        mkr.intercept_[i_f])[None, :]
+                sc_exp = backend.to_numpy(
+                    r2_score_split(
+                        backend.asarray(y_eval.astype(dtype)),
+                        backend.asarray(oof_mkr[:, test_idx, :].astype(dtype)),
+                    )
+                )
+            else:
+                joint_exp = split_exp.sum(0)
+                if fit_intercept:
+                    joint_exp = (
+                        joint_exp
+                        + backend.to_numpy(mkr.intercept_[i_f])[None, :]
+                    )
+                np.testing.assert_allclose(
+                    oof_mkr[test_idx], joint_exp, rtol=rtol, atol=atol)
+                sc_exp = backend.to_numpy(
+                    r2_score(
+                        backend.asarray(Y_np[test_idx].astype(dtype)),
+                        backend.asarray(oof_mkr[test_idx].astype(dtype)),
+                    )
+                )
+            np.testing.assert_allclose(ts_mkr[i_f], sc_exp, rtol=rtol, atol=atol)
+
+    if not fit_intercept:
+        Xs_b = [
+            backend.asarray(X1.astype(dtype), dtype=b_dtype),
+            backend.asarray(X2.astype(dtype), dtype=b_dtype),
+        ]
+        mkr_primal = MultipleKernelRidgeNestedCV(
+            kernels="precomputed", cv=4, fit_intercept=False,
+            solver_params=dict(
+                n_iter=gammas, alphas=alphas, return_weights="primal",
+                Xs=Xs_b, return_predictions=True, progress_bar=False,
+            ),
+        ).fit(Ks_b, Y_b, sample_weight=w_b)
+        mkr_dual = MultipleKernelRidgeNestedCV(
+            kernels="precomputed", cv=4, fit_intercept=False,
+            solver_params=dict(
+                n_iter=gammas, alphas=alphas, return_weights="dual",
+                return_predictions=True, progress_bar=False,
+            ),
+        ).fit(Ks_b, Y_b, sample_weight=w_b)
+        X_cat = np.hstack([X1, X2])
+        coef_np = backend.to_numpy(mkr_primal.coef_)
+        oof_p = backend.to_numpy(mkr_primal.oof_predictions_)
+        primal_ref = mkr_dual.get_primal_coef(Xs_b)
+        for i_f, test_idx in enumerate(folds):
+            np.testing.assert_allclose(
+                X_cat[test_idx] @ coef_np[i_f],
+                oof_p[test_idx], rtol=rtol, atol=atol)
+            ref_i = np.vstack([backend.to_numpy(p[i_f]) for p in primal_ref])
+            np.testing.assert_allclose(
+                coef_np[i_f], ref_i, rtol=rtol, atol=atol)
+
+
+@pytest.mark.parametrize("fit_intercept", [False, True])
+@pytest.mark.parametrize("diagonalize_method", ["eigh", "cholesky"])
+@pytest.mark.parametrize("return_weights", [False, True])
+def test_nested_cv_rank_deficient_small_alpha_direct_fallback(
+        fit_intercept, diagonalize_method, return_weights):
+    """Verify float64 direct fold fallback keeps ultra-ill-conditioned small
+    alphas (down to 1e-14) exact on rank-deficient kernels."""
+    set_backend("numpy")
+    rng = np.random.RandomState(0)
+    n_samples, n_features = 200, 30
+    X = rng.randn(n_samples, n_features)
+    X[40:, 0] = 0.0  # feature 0 non-zero only in fold 0
+    Y = X @ rng.randn(n_features, 4) + 0.05 * rng.randn(n_samples, 4)
+    if fit_intercept:
+        Y += 5.0
+    K = X @ X.T
+    alphas = np.array([1e-14, 1e-12, 1e-10, 1e-2, 1.0], dtype=np.float64)
+    cv = KFold(n_splits=5, shuffle=False)
+
+    def _primal_ridge_pred(X_train, y_train, X_test, alpha_val):
+        if fit_intercept:
+            x_mean = X_train.mean(0)
+            y_mean = y_train.mean(0)
+            X_tr_c = X_train - x_mean
+            y_tr_c = y_train - y_mean
+            beta = np.linalg.solve(
+                X_tr_c.T @ X_tr_c + alpha_val * np.eye(X_train.shape[1]),
+                X_tr_c.T @ y_tr_c,
+            )
+            return (X_test - x_mean) @ beta + y_mean
+        beta = np.linalg.solve(
+            X_train.T @ X_train + alpha_val * np.eye(X_train.shape[1]),
+            X_train.T @ y_train,
+        )
+        return X_test @ beta
+
+    out = solve_kernel_ridge_nested_cv(
+        K=K, Y=Y, alphas=alphas, cv=cv, fit_intercept=fit_intercept,
+        return_predictions=True, return_weights=return_weights,
+        diagonalize_method=diagonalize_method, progress_bar=False,
+    )
+    preds = out[3]
+    pred_ref = np.zeros_like(Y)
+    folds = [test_idx for _, test_idx in cv.split(Y)]
+    trains = [train_idx for train_idx, _ in cv.split(Y)]
+    for i_f, (train_idx, test_idx) in enumerate(zip(trains, folds)):
+        for t in range(Y.shape[1]):
+            alpha_t = float(out[0][i_f, t])
+            pred_ref[test_idx, t] = _primal_ridge_pred(
+                X[train_idx], Y[train_idx, t], X[test_idx], alpha_t)
+    np.testing.assert_allclose(preds, pred_ref, rtol=1e-10, atol=1e-10)
+
+    # Also verify single tiny alpha=1e-14 directly (both eigh and cholesky).
+    out_14 = solve_kernel_ridge_nested_cv(
+        K=K, Y=Y, alphas=np.array([1e-14]), cv=cv,
+        fit_intercept=fit_intercept, return_predictions=True,
+        return_weights=return_weights, diagonalize_method=diagonalize_method,
+        progress_bar=False,
+    )
+    pred_14_ref = np.zeros_like(Y)
+    for i_f, (train_idx, test_idx) in enumerate(zip(trains, folds)):
+        pred_14_ref[test_idx] = _primal_ridge_pred(
+            X[train_idx], Y[train_idx], X[test_idx], 1e-14)
+        if return_weights:
+            pred_w = K[np.ix_(test_idx, train_idx)] @ out_14[4][i_f, train_idx]
+            if fit_intercept:
+                pred_w = pred_w + out_14[5][i_f][None, :]
+            np.testing.assert_allclose(
+                pred_w, pred_14_ref[test_idx], rtol=1e-10, atol=1e-10)
+    np.testing.assert_allclose(out_14[3], pred_14_ref, rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize("diagonalize_method", ["eigh", "cholesky"])
+@pytest.mark.parametrize("backend", ALL_BACKENDS)
+def test_nested_cv_cpd_kernel_with_fit_intercept(backend, diagonalize_method):
+    """Verify conditionally positive definite kernel (-D^2 / 2) is validated
+    after centering when fit_intercept=True and matches explicit outer loop."""
+    from scipy.spatial.distance import cdist
+
+    backend = set_backend(backend)
+    rng = np.random.RandomState(303)
+    n_samples = 60
+    X1 = rng.randn(n_samples, 5) + 2.0
+    X2 = rng.randn(n_samples, 4) - 1.5
+    K1 = -0.5 * cdist(X1, X1, "sqeuclidean")
+    K2 = -0.5 * cdist(X2, X2, "sqeuclidean")
+    assert np.linalg.eigvalsh(K1)[0] < -10.0  # strongly negative uncentered
+    Ks64 = np.stack([K1, K2])
+    Y64 = (
+        np.sin(X1[:, :2]) @ rng.randn(2, 3)
+        + X2[:, :2] @ rng.randn(2, 3)
+        + 10.0
+        + 0.1 * rng.randn(n_samples, 3)
+    )
+    gammas64 = np.array([[0.6, 0.4], [0.2, 0.8]], dtype=np.float64)
+    alphas64 = np.logspace(-1, 3, 12)
+    cv = KFold(n_splits=4, shuffle=False)
+
+    set_backend("numpy")
+    ref = _reference_nested_mkr(
+        Ks64, Y64, gammas64, alphas64, cv, fit_intercept=True, split=True)
+
+    backend = set_backend(backend)
+    dtype = np.float32 if backend.name == "torch_mps" else np.float64
+    b_dtype = backend.float32 if backend.name == "torch_mps" else backend.float64
+    rtol = 1e-3 if dtype == np.float32 else 1e-7
+    atol = 1e-2 if dtype == np.float32 else 1e-7
+
+    out = solve_multiple_kernel_ridge_nested_cv(
+        Ks=backend.asarray(Ks64.astype(dtype), dtype=b_dtype),
+        Y=backend.asarray(Y64.astype(dtype), dtype=b_dtype),
+        n_iter=backend.asarray(gammas64.astype(dtype), dtype=b_dtype),
+        alphas=backend.asarray(alphas64.astype(dtype), dtype=b_dtype),
+        cv=cv, fit_intercept=True, return_predictions=True, split=True,
+        return_weights="dual", return_alphas=True,
+        diagonalize_method=diagonalize_method, progress_bar=False,
+    )
+    np.testing.assert_allclose(
+        backend.to_numpy(out[0]), ref["deltas"], rtol=rtol, atol=atol)
+    np.testing.assert_allclose(
+        backend.to_numpy(out[1]), ref["test_scores"], rtol=rtol, atol=atol)
+    np.testing.assert_allclose(
+        backend.to_numpy(out[2]), ref["cv_scores"], rtol=rtol, atol=atol)
+    np.testing.assert_allclose(
+        backend.to_numpy(out[3]), ref["predictions"], rtol=rtol, atol=atol)
+    np.testing.assert_allclose(
+        backend.to_numpy(out[4]), ref["dual_weights"], rtol=rtol, atol=atol)
+    np.testing.assert_allclose(
+        backend.to_numpy(out[6]), ref["intercept"], rtol=rtol, atol=atol)
+
+
+def test_nested_cv_custom_score_func_centering_and_split_docstrings():
+    """Verify fit_intercept=True centers targets for mean-sensitive score_func
+    across padded, unpadded, asymptotic, and direct paths, verify multi-tile
+    conservative=True streaming parity, and check docstrings document omitted
+    intercept when split=True and fit_intercept=True."""
+    set_backend("numpy")
+    rng = np.random.RandomState(404)
+    n_samples = 60
+    X = rng.randn(n_samples, 80) * np.logspace(-5, 0, 80)
+    Y = X @ rng.randn(80, 4) + 10.0 + 0.05 * rng.randn(n_samples, 4)
+    Y_noise = 10.0 + 0.5 * rng.randn(n_samples, 4)
+    Ks = (X @ X.T)[None]
+    gammas = np.ones((1, 1), dtype=np.float64)
+    alphas = np.array([1e-12, 0.5, 5.0, 1e14], dtype=np.float64)
+    alphas_noise = np.array([0.5, 5.0, 50.0, 1e14], dtype=np.float64)
+
+    for cv in (
+        KFold(n_splits=4, shuffle=False),
+        PredefinedSplit(np.concatenate([
+            np.zeros(45, dtype=int),
+            np.ones(5, dtype=int),
+            np.full(5, 2, dtype=int),
+            np.full(5, 3, dtype=int),
+        ])),
+    ):
+        ref = _reference_nested_mkr(
+            Ks, Y, gammas, alphas, cv, fit_intercept=True,
+            score_func=r2_score_split, n_alphas_batch=1)
+        out = solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks, Y=Y, n_iter=gammas, alphas=alphas, cv=cv,
+            fit_intercept=True, score_func=r2_score_split, return_alphas=True,
+            progress_bar=False,
+        )
+        np.testing.assert_allclose(out[2], ref["cv_scores"], atol=1e-6)
+        np.testing.assert_allclose(out[3], ref["best_alphas"], rtol=1e-12)
+
+        ref_noise = _reference_nested_mkr(
+            Ks, Y_noise, gammas, alphas_noise, cv, fit_intercept=True,
+            score_func=r2_score_split, n_alphas_batch=1)
+        out_noise = solve_multiple_kernel_ridge_nested_cv(
+            Ks=Ks, Y=Y_noise, n_iter=gammas, alphas=alphas_noise, cv=cv,
+            fit_intercept=True, score_func=r2_score_split, return_alphas=True,
+            progress_bar=False,
+        )
+        np.testing.assert_allclose(
+            out_noise[2], ref_noise["cv_scores"], atol=1e-6)
+
+    # Multi-tile conservative=True streaming parity (including direct r2_score
+    # fallback and asymptotic alpha paths).
+    cv_k4 = KFold(n_splits=4, shuffle=False)
+    cons_full = solve_multiple_kernel_ridge_nested_cv(
+        Ks=Ks, Y=Y, n_iter=gammas, alphas=alphas, cv=cv_k4,
+        fit_intercept=True, score_func=r2_score, conservative=True,
+        n_targets_batch=None, n_alphas_batch=None, return_alphas=True,
+        progress_bar=False,
+    )
+    cons_tile = solve_multiple_kernel_ridge_nested_cv(
+        Ks=Ks, Y=Y, n_iter=gammas, alphas=alphas, cv=cv_k4,
+        fit_intercept=True, score_func=r2_score, conservative=True,
+        n_targets_batch=2, n_alphas_batch=2, return_alphas=True,
+        progress_bar=False,
+    )
+    np.testing.assert_allclose(cons_tile[2], cons_full[2], rtol=1e-10, atol=1e-10)
+    np.testing.assert_allclose(cons_tile[3], cons_full[3], rtol=1e-12)
+
+    assert "intercept" in solve_multiple_kernel_ridge_nested_cv.__doc__
+    assert "split=True" in solve_multiple_kernel_ridge_nested_cv.__doc__
+    assert "intercept" in MultipleKernelRidgeNestedCV.__doc__
+    assert "intercept" in MultipleKernelRidgeNestedCV.fit_predict.__doc__
+
+
+def test_nested_cv_memory_streaming_and_loo_cap():
+    """Verify n_alphas_batch=1 reduces peak memory and LOO tile sizing caps
+    pair scratch buffers at 1024 targets."""
+    import tracemalloc
+
+    set_backend("numpy")
+    rng = np.random.RandomState(505)
+
+    # 1. Alpha-batch streaming memory comparison.
+    n_s, n_t = 300, 100
+    X = rng.randn(n_s, 120)
+    K = X @ X.T
+    Y = rng.randn(n_s, n_t)
+    alphas = np.logspace(-1, 3, 20)
+
+    tracemalloc.start()
+    out_full = solve_kernel_ridge_nested_cv(
+        K=K, Y=Y, alphas=alphas, cv=10, n_alphas_batch=None,
+        return_predictions=True, progress_bar=False)
+    _, peak_full = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    tracemalloc.start()
+    out_one = solve_kernel_ridge_nested_cv(
+        K=K, Y=Y, alphas=alphas, cv=10, n_alphas_batch=1,
+        return_predictions=True, progress_bar=False)
+    _, peak_one = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    np.testing.assert_allclose(out_one[3], out_full[3], rtol=1e-10, atol=1e-10)
+    assert peak_one * 2.5 < peak_full, (
+        f"Expected n_alphas_batch=1 peak ({peak_one / 1e6:.1f} MB) to be "
+        f"much smaller than unbatched ({peak_full / 1e6:.1f} MB)."
+    )
+
+    # 2. LOO pair buffer cap across 1023 vs 1024 targets.
+    from sklearn.model_selection import LeaveOneOut
+
+    n_loo = 120
+    K_loo = rng.randn(n_loo, 40)
+    K_loo = K_loo @ K_loo.T
+    Y_loo = rng.randn(n_loo, 1024)
+    alphas_loo = np.array([1.0, 10.0])
+
+    tracemalloc.start()
+    solve_kernel_ridge_nested_cv(
+        K=K_loo, Y=Y_loo[:, :1023], alphas=alphas_loo, cv=LeaveOneOut(),
+        outer_score_func=l2_neg_loss, progress_bar=False)
+    _, peak_1023 = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    tracemalloc.start()
+    solve_kernel_ridge_nested_cv(
+        K=K_loo, Y=Y_loo, alphas=alphas_loo, cv=LeaveOneOut(),
+        outer_score_func=l2_neg_loss, progress_bar=False)
+    _, peak_1024 = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert peak_1024 < 1.2 * peak_1023, (
+        f"LOO memory jumped at 1024 targets: "
+        f"{peak_1023 / 1e6:.1f} MB -> {peak_1024 / 1e6:.1f} MB"
+    )
+    assert peak_1024 < 250 * 1024 ** 2, (
+        f"Unexpected LOO peak memory: {peak_1024 / 1e6:.1f} MB"
+    )
+
+
+def test_is_work_on_cpu_cupy_mock():
+    """Verify _is_work_on_cpu does not access device.type on CuPy arrays."""
+    from himalaya.kernel_ridge._nested_cv import _is_work_on_cpu
+
+    class _FakeCuPyDevice:
+        id = 0
+
+    class _FakeCuPyArray:
+        device = _FakeCuPyDevice()
+        __cuda_array_interface__ = {"version": 3}
+
+    assert _is_work_on_cpu(np.zeros(2), "numpy") is True
+    assert _is_work_on_cpu(_FakeCuPyArray(), "cupy") is False
+    assert _is_work_on_cpu(object(), "cupy") is True
+
+
+def test_benchmark_backends_cli_cv2_and_preset_equals(tmp_path):
+    """Verify benchmark_backends handles --cv 2 and --flag=value overrides."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = (
+        Path(__file__).resolve().parents[3]
+        / "benchmarks"
+        / "benchmark_backends.py"
+    )
+
+    # --cv 2 skips nested models when default models are used.
+    res_cv2 = subprocess.run(
+        [
+            sys.executable, str(script), "--fast", "--cv", "2",
+            "--backends", "numpy", "--output_dir", str(tmp_path / "cv2"),
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    assert res_cv2.returncode == 0, res_cv2.stderr + res_cv2.stdout
+    assert "skipping nested CV models" in res_cv2.stdout
+
+    # Explicit nested model with --cv=2 still raises ValueError.
+    res_bad = subprocess.run(
+        [
+            sys.executable, str(script), "--fast", "--cv=2",
+            "--models=KernelRidgeNestedCV", "--backends", "numpy",
+            "--output_dir", str(tmp_path / "bad"),
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    assert res_bad.returncode != 0
+    assert "requires --cv >= 3" in res_bad.stderr + res_bad.stdout
+
+    # --flag=value overrides --preset values.
+    import json
+    out_dir = tmp_path / "eq"
+    res_eq = subprocess.run(
+        [
+            sys.executable, str(script), "--preset", "nested", "--fast",
+            "--cv=4", "--n_iter=2", "--models=KernelRidgeNestedCV",
+            "--backends", "numpy", "--output_dir", str(out_dir),
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    assert res_eq.returncode == 0, res_eq.stderr + res_eq.stdout
+    json_files = list(out_dir.glob("benchmark_*.json"))
+    assert len(json_files) == 1
+    payload = json.loads(json_files[0].read_text())
+    assert payload["parameters"]["cv"] == 4
+    assert payload["parameters"]["n_iter"] == 2
