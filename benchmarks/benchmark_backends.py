@@ -589,9 +589,7 @@ def _run_kernelridgenestedcv_standard(nested_data, alphas, backend_name,
         a_i, w_i, cv_i = solve_kernel_ridge_cv_eigenvalues(
             K=K[tr_d][:, tr_d], Y=Y[tr_d], alphas=alphas_b, cv=inner_cv,
             n_targets_batch=n_targets_batch,
-            diagonalize_method=(
-                "svd" if diagonalize_method == "svd" else "eigh"
-            ),
+            diagonalize_method=diagonalize_method,
         )[:3]
         # solve_kernel_ridge_cv_eigenvalues always returns dual weights on CPU.
         K_te = K[te_d][:, tr_d]
@@ -1950,8 +1948,8 @@ def main():
     parser.add_argument(
         "--fast", action="store_true",
         help="Quick smoke test with small dimensions "
-        "(n_samples=200, n_features=100, n_targets=50, n_alphas=5, "
-        "n_repetitions=3).",
+        "(n_samples=180, n_features=90, n_targets=48, n_alphas=5, "
+        "n_repetitions=2).",
     )
     parser.add_argument(
         "--warmup", type=int, default=1,
