@@ -2437,31 +2437,30 @@ def test_get_primal_coef_sparse_and_numpy_across_backends(backend):
         np.testing.assert_allclose(cat_sp, coef_ref, rtol=rtol, atol=rtol)
 
 
-def test_benchmark_standard_nested_forwards_diagonalize_method(monkeypatch):
+def test_benchmark_standard_nested_forwards_diagonalize_method():
     """_run_kernelridgenestedcv_standard must forward diagonalize_method
     directly instead of overriding 'auto' or 'cholesky' to 'eigh'."""
+    import subprocess
     import sys
+    import textwrap
     from pathlib import Path
-    import himalaya.kernel_ridge as kr_pkg
 
     bench_dir = str(Path(__file__).resolve().parents[3] / "benchmarks")
-    added = False
-    if bench_dir not in sys.path:
-        sys.path.insert(0, bench_dir)
-        added = True
-    try:
+    code = textwrap.dedent(f"""
+        import sys
+        import numpy as np
+        sys.path.insert(0, {bench_dir!r})
         import benchmark_backends as bb
+        import himalaya.kernel_ridge as kr_pkg
 
-        seen_methods = []
-        orig_solve = kr_pkg.solve_kernel_ridge_cv_eigenvalues
+        seen = []
+        orig = kr_pkg.solve_kernel_ridge_cv_eigenvalues
 
-        def _spy_solve(*args, **kwargs):
-            seen_methods.append(kwargs.get("diagonalize_method"))
-            return orig_solve(*args, **kwargs)
+        def spy(*args, **kwargs):
+            seen.append(kwargs.get("diagonalize_method"))
+            return orig(*args, **kwargs)
 
-        monkeypatch.setattr(
-            kr_pkg, "solve_kernel_ridge_cv_eigenvalues", _spy_solve)
-
+        kr_pkg.solve_kernel_ridge_cv_eigenvalues = spy
         rng = np.random.RandomState(608)
         X = rng.randn(24, 6).astype(np.float32)
         Y = rng.randn(24, 3).astype(np.float32)
@@ -2469,14 +2468,16 @@ def test_benchmark_standard_nested_forwards_diagonalize_method(monkeypatch):
         for r in range(3):
             X[runs == r] -= X[runs == r].mean(0)
             Y[runs == r] -= Y[runs == r].mean(0)
-        nested_data = {"K_single": X @ X.T, "Y": Y, "runs": runs}
+        data = {{"K_single": X @ X.T, "Y": Y, "runs": runs}}
         alphas = np.array([0.1, 1.0, 10.0], dtype=np.float32)
-
         for method in ("auto", "cholesky", "svd", "eigh"):
-            seen_methods.clear()
+            seen.clear()
             bb._run_kernelridgenestedcv_standard(
-                nested_data, alphas, "numpy", diagonalize_method=method)
-            assert seen_methods == [method] * 3
-    finally:
-        if added:
-            sys.path.remove(bench_dir)
+                data, alphas, "numpy", diagonalize_method=method)
+            assert seen == [method] * 3, (method, seen)
+    """)
+    res = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True, text=True, check=False,
+    )
+    assert res.returncode == 0, res.stderr + res.stdout
