@@ -22,7 +22,6 @@ from ._random_search import (
     _NEUMANN_THRESHOLD_FACTOR,
     _PSD_ROUNDOFF_EPS_FACTOR,
     _UNDERREGULARIZED_SCORE,
-    _select_best_alphas,
     generate_dirichlet_samples,
 )
 from ._solvers import (
@@ -51,7 +50,7 @@ _FLOAT64_DIRECT_SOLVE_KAPPA = 1e8
 
 # Maximum number of non-asymptotic positive alphas for which
 # diagonalize_method="auto" prefers Cholesky over eigh on CUDA GPUs (kept below
-# _CAUCHY_SVD_MIN_ALPHAS = 6 so Cauchy-SVD alpha compression is never bypassed).
+# _CAUCHY_SVD_MIN_ALPHAS = 8 so Cauchy-SVD alpha compression is never bypassed).
 _AUTO_CHOLESKY_NESTED_CUDA_MAX_SOLVES = 5
 
 # Working-memory targets and hard pair-buffer caps for batched Schur tiles.
@@ -207,6 +206,7 @@ def _build_fold_layout(folds, trains, n_samples, device, Y_in_cpu, backend):
 
     layout = {
         "n_splits": n_splits,
+        "n_samples": int(n_samples),
         "folds_np": folds,
         "trains_np": trains,
         "folds_dev": folds_dev,
@@ -391,7 +391,7 @@ def _center_kernel_for_intercept(K_raw, dtype, device, backend):
     return K_c, r_c, r_c_64
 
 
-def _eigh_work_64(A_64, backend_name, eps=None):
+def _eigh_work_64(A_64, backend_name, eps=None, filter_nullspace=False):
     """Eigendecompose symmetric float64 work matrix and clip PSD roundoff."""
     if backend_name == "numpy":
         ev_64, V_64 = np.linalg.eigh(A_64)
@@ -409,7 +409,8 @@ def _eigh_work_64(A_64, backend_name, eps=None):
 
     eff_eps = float(np.finfo(np.float64).eps) if eps is None else float(eps)
     max_ev = float(np.max(np.abs(ev_np))) if len(ev_np) > 0 else 0.0
-    min_ev_raw = float(ev_np[0]) if len(ev_np) > 0 else 0.0
+    min_ev_before_clip = float(ev_np[0]) if len(ev_np) > 0 else 0.0
+    min_ev_raw = min_ev_before_clip
     psd_tol = _PSD_ROUNDOFF_EPS_FACTOR * eff_eps * max_ev
     if min_ev_raw < 0.0 and min_ev_raw >= -psd_tol:
         if backend_name == "numpy":
@@ -420,10 +421,15 @@ def _eigh_work_64(A_64, backend_name, eps=None):
             import cupy
             ev_64 = cupy.clip(ev_64, 0.0, None)
         min_ev_raw = 0.0
+    if filter_nullspace:
+        ev_64, V_64 = _filter_direct_eigh_64(
+            ev_64, min_ev_raw, V_64, backend_name,
+            min_ev_before_clip=min_ev_before_clip)
     return ev_64, min_ev_raw, V_64
 
 
-def _filter_direct_eigh_64(ev_64, min_ev_raw, V_64, backend_name):
+def _filter_direct_eigh_64(
+        ev_64, min_ev_raw, V_64, backend_name, min_ev_before_clip=0.0):
     """Drop float64 numerical-nullspace modes from PSD fold eigensystems."""
     if min_ev_raw < 0.0 or len(ev_64) == 0:
         return ev_64, V_64
@@ -433,11 +439,14 @@ def _filter_direct_eigh_64(ev_64, min_ev_raw, V_64, backend_name):
         max_ev = float(ev_64[-1].item())
     else:  # pragma: no cover
         max_ev = float(ev_64[-1].get())
-    null_tol = (
-        max(len(ev_64), int(_PSD_ROUNDOFF_EPS_FACTOR))
-        * float(np.finfo(np.float64).eps)
-        * max(max_ev, 0.0)
+    max_ev = max(max_ev, 0.0)
+    eps64 = float(np.finfo(np.float64).eps)
+    psd_tol_64 = _PSD_ROUNDOFF_EPS_FACTOR * eps64 * max_ev
+    neg_floor = (
+        abs(min(float(min_ev_before_clip), 0.0))
+        if float(min_ev_before_clip) >= -psd_tol_64 else 0.0
     )
+    null_tol = max(2.0 * neg_floor, 8.0 * eps64 * max_ev)
     keep = ev_64 > null_tol
     return ev_64[keep], V_64[:, keep]
 
@@ -483,7 +492,7 @@ def _should_try_cholesky_nested(
         if (s_K + min_a) / min_a > _FLOAT64_DIRECT_SOLVE_KAPPA:
             return False
     # diagonalize_method == "auto": on CUDA with n >= 128 and fewer active
-    # alphas than Cauchy-SVD compression (_CAUCHY_SVD_MIN_ALPHAS = 6),
+    # alphas than Cauchy-SVD compression (_CAUCHY_SVD_MIN_ALPHAS = 8),
     # Cholesky avoids GPU syevd overhead without losing alpha compression.
     if (backend_name not in ("torch_cuda", "cupy")
             or n_samples < _AUTO_CHOLESKY_MIN_SAMPLES):
@@ -840,7 +849,7 @@ def _accumulate_pair_scores(
     V = layout["n_splits"]
     pair_offsets = layout["pair_offsets"]
     fold_sizes = layout["fold_sizes"]
-    n_samples_tot = int(fold_sizes.sum())
+    n_samples_tot = int(layout["n_samples"])
 
     if not (is_l2 or is_r2):
         with warnings.catch_warnings():
@@ -940,11 +949,61 @@ def _accumulate_pair_scores(
             scores_mean_acc[i + 1:, a_out_idx, col_slice] += sc_i_all[p0:p1]
 
 
+def _compute_direct_pair_eigensystem(
+        K_raw_64, on_cpu_64, dev_64, all_idx_np, f_i, f_j, ni, fit_intercept,
+        backend, eps):
+    """Build float64 training eigensystem for one held-out fold pair (i, j)."""
+    te_np = np.concatenate([f_i, f_j])
+    tr_np = np.setdiff1d(all_idx_np, te_np, assume_unique=True)
+    tr_idx = tr_np if on_cpu_64 else backend.to_gpu(tr_np, device=dev_64)
+    te_idx = te_np if on_cpu_64 else backend.to_gpu(te_np, device=dev_64)
+    K_tt = K_raw_64[tr_idx][:, tr_idx]
+    K_st = K_raw_64[te_idx][:, tr_idx]
+    if fit_intercept:
+        r_tr = K_tt.mean(0)
+        r_all = r_tr.mean()
+        K_tt = K_tt - r_tr[:, None] - r_tr[None, :] + r_all
+        K_tt = 0.5 * (K_tt + K_tt.T)
+        K_st = K_st - K_st.mean(1)[:, None] - r_tr[None, :] + r_all
+    ev_tt, min_ev_raw, V_tt = _eigh_work_64(
+        K_tt, backend.name, eps=eps, filter_nullspace=True)
+    if fit_intercept:
+        V_tt = V_tt - V_tt.mean(0)[None, :]
+    C_st = _work_matmul(K_st, V_tt, backend.name)
+    return (tr_idx, te_idx, ni, ev_tt, min_ev_raw, V_tt, C_st)
+
+
+def _prepare_direct_pair_cache(K_raw, layout, fit_intercept, backend, eps=None):
+    """Precompute float64 pair eigensystems when pair operators fit in memory."""
+    n_samples = K_raw.shape[0]
+    if (layout["n_pairs"] * (n_samples ** 2) * 8
+            > _CPU_MAX_OPERATOR_BYTES):
+        return None
+    folds_np = layout["folds_np"]
+    fold_sizes = layout["fold_sizes"]
+    pairs_i_np = layout["pairs_i_np"]
+    pairs_j_np = layout["pairs_j_np"]
+    K_raw_64 = _to_float64_work(K_raw, backend)
+    on_cpu_64 = _is_work_on_cpu(K_raw_64, backend.name)
+    dev_64 = getattr(K_raw_64, "device", None)
+    all_idx_np = np.arange(n_samples, dtype=np.int64)
+    return [
+        _compute_direct_pair_eigensystem(
+            K_raw_64, on_cpu_64, dev_64, all_idx_np,
+            folds_np[int(pairs_i_np[p_idx])],
+            folds_np[int(pairs_j_np[p_idx])],
+            int(fold_sizes[int(pairs_i_np[p_idx])]),
+            fit_intercept, backend, eps,
+        )
+        for p_idx in range(layout["n_pairs"])
+    ]
+
+
 def _score_direct_fold_alphas(
         K_raw, direct_indices, alphas_np, Y, layout, fit_intercept, is_l2,
         is_r2, conservative, score_func, scores_mean_acc, t_tile,
         inner_pos_j_for_i, inner_pos_i_for_j, col_range_start, col_range_stop,
-        n_targets_batch, Y_in_cpu, device, backend, eps=None):
+        n_targets_batch, Y_in_cpu, device, backend, eps=None, pair_cache=None):
     """Score ultra-ill-conditioned alphas via direct float64 pair solves."""
     if len(direct_indices) == 0:
         return
@@ -954,45 +1013,32 @@ def _score_direct_fold_alphas(
     fold_sizes = layout["fold_sizes"]
     pairs_i_np = layout["pairs_i_np"]
     pairs_j_np = layout["pairs_j_np"]
-    K_raw_64 = _to_float64_work(K_raw, backend)
-    on_cpu_64 = _is_work_on_cpu(K_raw_64, backend.name)
-    all_idx_np = np.arange(n_samples, dtype=np.int64)
+    K_raw_64 = _to_float64_work(K_raw, backend) if pair_cache is None else None
+    on_cpu_64 = (
+        _is_work_on_cpu(K_raw_64, backend.name) if pair_cache is None else True
+    )
+    all_idx_np = (
+        np.arange(n_samples, dtype=np.int64) if pair_cache is None else None
+    )
     a_direct_np = alphas_np[direct_indices]
     acc_dtype = scores_mean_acc.dtype
     y_dtype = Y.dtype
-    dev_64 = getattr(K_raw_64, "device", None)
+    dev_64 = getattr(K_raw_64, "device", None) if pair_cache is None else None
 
     for p_idx in range(layout["n_pairs"]):
         i_p = int(pairs_i_np[p_idx])
         j_p = int(pairs_j_np[p_idx])
-        f_i = folds_np[i_p]
-        f_j = folds_np[j_p]
-        ni = int(fold_sizes[i_p])
-        te_np = np.concatenate([f_i, f_j])
-        tr_np = np.setdiff1d(all_idx_np, te_np, assume_unique=True)
-
-        tr_idx = (
-            tr_np if on_cpu_64
-            else backend.to_gpu(tr_np, device=dev_64)
-        )
-        te_idx = (
-            te_np if on_cpu_64
-            else backend.to_gpu(te_np, device=dev_64)
-        )
-        K_tt = K_raw_64[tr_idx][:, tr_idx]
-        K_st = K_raw_64[te_idx][:, tr_idx]
-        if fit_intercept:
-            r_tr = K_tt.mean(0)
-            r_all = r_tr.mean()
-            K_tt = K_tt - r_tr[:, None] - r_tr[None, :] + r_all
-            K_tt = 0.5 * (K_tt + K_tt.T)
-            K_st = K_st - K_st.mean(1)[:, None] - r_tr[None, :] + r_all
-        ev_tt, min_ev_raw, V_tt = _eigh_work_64(K_tt, backend.name, eps=eps)
-        ev_tt, V_tt = _filter_direct_eigh_64(
-            ev_tt, min_ev_raw, V_tt, backend.name)
-        if fit_intercept:
-            V_tt = V_tt - V_tt.mean(0)[None, :]
-        C_st = _work_matmul(K_st, V_tt, backend.name)
+        if pair_cache is not None:
+            (tr_idx, te_idx, ni, ev_tt, min_ev_raw,
+             V_tt, C_st) = pair_cache[p_idx]
+        else:
+            (tr_idx, te_idx, ni, ev_tt, min_ev_raw, V_tt, C_st) = (
+                _compute_direct_pair_eigensystem(
+                    K_raw_64, on_cpu_64, dev_64, all_idx_np,
+                    folds_np[i_p], folds_np[j_p], int(fold_sizes[i_p]),
+                    fit_intercept, backend, eps,
+                )
+            )
 
         for start in range(col_range_start, col_range_stop, n_targets_batch):
             stop = min(start + n_targets_batch, col_range_stop)
@@ -1335,6 +1381,7 @@ def solve_multiple_kernel_ridge_nested_cv(
     current_best_scores = backend.full_like(
         gammas, fill_value=-backend.inf, shape=(V, n_targets))
     best_gamma_indices = np.full((V, n_targets), -1, dtype=np.int64)
+    best_alpha_indices = np.zeros((V, n_targets), dtype=np.int64)
 
     outer_weights = None
     if return_weights == "primal":
@@ -1646,10 +1693,35 @@ def solve_multiple_kernel_ridge_nested_cv(
             direct_indices = np.flatnonzero(direct_mask)
             zero_indices = np.flatnonzero(zero_mask)
 
+            valid_alpha_np = (
+                (~under_mask) & np.isfinite(alphas_np) & (alphas_np > 0)
+            )
+            log_alphas_np = np.zeros(n_alphas_cur, dtype=np.float64)
+            if np.any(valid_alpha_np):
+                log_alphas_np[valid_alpha_np] = np.log(
+                    alphas_np[valid_alpha_np])
+            log_alphas_dev = backend.asarray(
+                log_alphas_np, dtype=dtype, device=device)
+            under_bias_dev = (
+                backend.asarray(
+                    np.where(valid_alpha_np, 0.0, -1.0),
+                    dtype="float32", device=device,
+                )
+                if conservative else None
+            )
+
             if not used_cholesky:
                 U_pad = (
                     _build_u_pad(U, layout, backend.name)
                     if (layout["use_padded_batch"] and len(native_indices) > 0)
+                    else None
+                )
+                u_pad_norms_64 = (
+                    np.asarray(
+                        backend.to_numpy(backend.norm(U_pad, axis=0)),
+                        dtype=np.float64,
+                    )
+                    if (U_pad is not None and not fit_intercept)
                     else None
                 )
                 U_64 = U_pad_64 = None
@@ -1664,7 +1736,7 @@ def solve_multiple_kernel_ridge_nested_cv(
                         U_pad_64 = _build_u_pad(U_64, layout, backend.name)
                 ev_64_pre = U_64_pre = None
             else:
-                U_pad = U_64 = U_pad_64 = None
+                U_pad = U_64 = U_pad_64 = u_pad_norms_64 = None
 
             # Store only single-fold M_ii^-1 blocks (n^2 / V per alpha) for
             # fast in-loop OOF capture when need_post_weights is False.
@@ -2212,20 +2284,15 @@ def solve_multiple_kernel_ridge_nested_cv(
                                 E_full64, spec, a_int, backend.name,
                                 meta, col_slice, t_tile)
 
-            def _try_compress_for_batch(sub_idx, UtY_batch):
-                if (used_cholesky or fit_intercept
-                        or not layout["use_padded_batch"]):
+            def _try_compress_for_batch(sub_idx):
+                if u_pad_norms_64 is None:
                     return None
-                u_norms_64 = np.asarray(
-                    backend.to_numpy(backend.norm(UtY_batch, axis=1)),
-                    dtype=np.float64,
-                )
                 d_mat_64 = (
                     alphas_np[sub_idx, None]
                     / (alphas_np[sub_idx, None] + ev_np[None, :])
                 )
                 factor = _try_compress_residual_filters(
-                    d_mat_64, u_norms_64, len(sub_idx), n_samples, eps,
+                    d_mat_64, u_pad_norms_64, len(sub_idx), n_samples, eps,
                     U_pad, backend)
                 if factor is None:
                     return None
@@ -2334,23 +2401,23 @@ def solve_multiple_kernel_ridge_nested_cv(
                             for a in sub_idx
                         ]
                         del b_chol
+                        factor = _try_compress_for_batch(sub_idx)
+                        if factor is not None:
+                            k_op = factor[2]
+                            Z_Basis_buf = _empty_work_like(
+                                gammas,
+                                (k_op * layout["n_pad_total"], tile_size),
+                                backend.name,
+                            )
+                            E_all_buf = _empty_work_like(
+                                gammas,
+                                (len(sub_idx),
+                                 layout["n_pad_total"] * tile_size),
+                                backend.name,
+                            )
+                        else:
+                            Z_Basis_buf = E_all_buf = None
                         for st, sp, Y_b, UtY_b, _, _ in _iter_target_batches():
-                            factor = _try_compress_for_batch(sub_idx, UtY_b)
-                            if factor is not None:
-                                k_op = factor[2]
-                                Z_Basis_buf = _empty_work_like(
-                                    gammas,
-                                    (k_op * layout["n_pad_total"], tile_size),
-                                    backend.name,
-                                )
-                                E_all_buf = _empty_work_like(
-                                    gammas,
-                                    (len(sub_idx),
-                                     layout["n_pad_total"] * tile_size),
-                                    backend.name,
-                                )
-                            else:
-                                Z_Basis_buf = E_all_buf = None
                             bw = sp - st
                             for t0 in range(0, bw, tile_size):
                                 t1 = min(t0 + tile_size, bw)
@@ -2365,8 +2432,7 @@ def solve_multiple_kernel_ridge_nested_cv(
                                     sub_idx, specs_sub, factor, Z_Basis_buf,
                                     E_all_buf, UtY_tile, meta, w, c_sl,
                                     t_tile_all)
-                            del factor, Z_Basis_buf, E_all_buf
-                        del specs_sub
+                        del specs_sub, factor, Z_Basis_buf, E_all_buf
 
                     # 4. Float64-stabilized alphas, streamed per n_alphas_batch.
                     for ab0 in range(0, len(stab64_indices), n_alphas_batch):
@@ -2402,14 +2468,85 @@ def solve_multiple_kernel_ridge_nested_cv(
                         c_all = slice(0, n_targets)
                         for i_f in range(V):
                             _update_conservative_tile(
-                                i_f, c_all, t_tile_all[i_f], alphas, gamma, ii,
-                                eps, current_best_scores, best_gammas,
-                                best_alphas, best_gamma_indices, cv_scores,
-                                backend)
+                                i_f, c_all, t_tile_all[i_f], alphas,
+                                log_alphas_dev, under_bias_dev, gamma, ii, eps,
+                                current_best_scores, best_gammas, best_alphas,
+                                best_gamma_indices, best_alpha_indices,
+                                cv_scores, backend)
                     del Y_single, UtY_single, Y_single_64, UtY_single_64
                 else:
-                    # Multi-tile conservative=True: stream alpha batches inside
-                    # each target tile to bound both operator and score buffers.
+                    # Multi-tile conservative=True: cache operators across
+                    # tiles whenever n_alphas_batch covers the active alphas,
+                    # and otherwise stream alpha batches per tile to honor the
+                    # requested operator memory bound.
+                    direct_pair_cache = (
+                        _prepare_direct_pair_cache(
+                            K_raw, layout, fit_intercept, backend, eps=eps)
+                        if len(direct_indices) > 0 else None
+                    )
+                    native_slices = [
+                        native_indices[ab0:ab0 + n_alphas_batch]
+                        for ab0 in range(
+                            0, len(native_indices), n_alphas_batch)
+                    ]
+                    native_factors = [
+                        _try_compress_for_batch(sub_idx)
+                        for sub_idx in native_slices
+                    ]
+                    max_k_op = max(
+                        (f[2] for f in native_factors if f is not None),
+                        default=0,
+                    )
+                    max_ca_f = max(
+                        (len(s) for s, f in zip(native_slices, native_factors)
+                         if f is not None),
+                        default=0,
+                    )
+                    if max_k_op > 0:
+                        Z_Basis_buf = _empty_work_like(
+                            gammas,
+                            (max_k_op * layout["n_pad_total"], tile_size),
+                            backend.name,
+                        )
+                        E_all_buf = _empty_work_like(
+                            gammas,
+                            (max_ca_f, layout["n_pad_total"] * tile_size),
+                            backend.name,
+                        )
+                    else:
+                        Z_Basis_buf = E_all_buf = None
+
+                    cached_specs_sub = None
+                    if len(native_slices) == 1:
+                        sub_only = native_slices[0]
+                        b_chol = (
+                            _build_batch_chol_dict(sub_only)
+                            if used_cholesky else None
+                        )
+                        cached_specs_sub = [
+                            _make_M_and_spec(int(a), False, b_chol)
+                            for a in sub_only
+                        ]
+                        del b_chol
+
+                    stab64_slices = [
+                        stab64_indices[ab0:ab0 + n_alphas_batch]
+                        for ab0 in range(
+                            0, len(stab64_indices), n_alphas_batch)
+                    ]
+                    cached_specs_64 = None
+                    if len(stab64_slices) == 1:
+                        sub_64_only = stab64_slices[0]
+                        b_chol64 = (
+                            _build_batch_chol_dict(sub_64_only)
+                            if used_cholesky else None
+                        )
+                        cached_specs_64 = [
+                            (int(a), _make_M_and_spec(int(a), True, b_chol64))
+                            for a in sub_64_only
+                        ]
+                        del b_chol64
+
                     for st in range(0, n_targets, n_targets_batch):
                         sp = min(st + n_targets_batch, n_targets)
                         Y_b = backend.to_gpu(Y[:, st:sp], device=device)
@@ -2454,77 +2591,68 @@ def solve_multiple_kernel_ridge_nested_cv(
                                     col_range_stop=c_sl.stop,
                                     n_targets_batch=w,
                                     Y_in_cpu=Y_in_cpu, device=device,
-                                    backend=backend, eps=eps)
+                                    backend=backend, eps=eps,
+                                    pair_cache=direct_pair_cache)
                             UtY_tile = (
                                 UtY_b[:, t0:t1] if UtY_b is not None else None
                             )
-                            for ab0 in range(
-                                    0, len(native_indices), n_alphas_batch):
-                                sub_idx = native_indices[
-                                    ab0:ab0 + n_alphas_batch]
-                                b_chol = (
-                                    _build_batch_chol_dict(sub_idx)
-                                    if used_cholesky else None
-                                )
-                                specs_sub = [
-                                    _make_M_and_spec(int(a), False, b_chol)
-                                    for a in sub_idx
-                                ]
-                                del b_chol
-                                factor = _try_compress_for_batch(
-                                    sub_idx, UtY_tile)
-                                if factor is not None:
-                                    k_op = factor[2]
-                                    Z_Basis_buf = _empty_work_like(
-                                        gammas,
-                                        (k_op * layout["n_pad_total"], w),
-                                        backend.name,
-                                    )
-                                    E_all_buf = _empty_work_like(
-                                        gammas,
-                                        (len(sub_idx),
-                                         layout["n_pad_total"] * w),
-                                        backend.name,
-                                    )
+                            for ab_i, sub_idx in enumerate(native_slices):
+                                factor = native_factors[ab_i]
+                                if cached_specs_sub is not None:
+                                    specs_sub = cached_specs_sub
                                 else:
-                                    Z_Basis_buf = E_all_buf = None
+                                    b_chol = (
+                                        _build_batch_chol_dict(sub_idx)
+                                        if used_cholesky else None
+                                    )
+                                    specs_sub = [
+                                        _make_M_and_spec(int(a), False, b_chol)
+                                        for a in sub_idx
+                                    ]
+                                    del b_chol
                                 _score_native_batch_on_tile(
                                     sub_idx, specs_sub, factor, Z_Basis_buf,
                                     E_all_buf, UtY_tile, meta, w, c_sl, t_tile)
-                                del specs_sub, factor, Z_Basis_buf, E_all_buf
-                            if len(stab64_indices) > 0:
+                                if cached_specs_sub is None:
+                                    del specs_sub
+                            if len(stab64_slices) > 0:
                                 Y_t_64 = Y_b_64[:, t0:t1]
                                 UtY_t_64 = (
                                     UtY_b_64[:, t0:t1]
                                     if UtY_b_64 is not None else None
                                 )
-                                for ab0 in range(
-                                        0, len(stab64_indices),
-                                        n_alphas_batch):
-                                    sub_64 = stab64_indices[
-                                        ab0:ab0 + n_alphas_batch]
-                                    b_chol64 = (
-                                        _build_batch_chol_dict(sub_64)
-                                        if used_cholesky else None
-                                    )
-                                    specs_64 = [
-                                        (int(a),
-                                         _make_M_and_spec(
-                                             int(a), True, b_chol64))
-                                        for a in sub_64
-                                    ]
-                                    del b_chol64
+                                for sub_64 in stab64_slices:
+                                    if cached_specs_64 is not None:
+                                        specs_64 = cached_specs_64
+                                    else:
+                                        b_chol64 = (
+                                            _build_batch_chol_dict(sub_64)
+                                            if used_cholesky else None
+                                        )
+                                        specs_64 = [
+                                            (int(a),
+                                             _make_M_and_spec(
+                                                 int(a), True, b_chol64))
+                                            for a in sub_64
+                                        ]
+                                        del b_chol64
                                     _score_stab64_batch_on_tile(
                                         specs_64, Y_t_64, UtY_t_64, meta, w,
                                         c_sl, t_tile)
-                                    del specs_64
+                                    if cached_specs_64 is None:
+                                        del specs_64
                             for i_f in range(V):
                                 _update_conservative_tile(
-                                    i_f, c_sl, t_tile[i_f], alphas, gamma, ii,
+                                    i_f, c_sl, t_tile[i_f], alphas,
+                                    log_alphas_dev, under_bias_dev, gamma, ii,
                                     eps, current_best_scores, best_gammas,
-                                    best_alphas, best_gamma_indices, cv_scores,
-                                    backend)
+                                    best_alphas, best_gamma_indices,
+                                    best_alpha_indices, cv_scores, backend)
                         del Y_b, UtY_b, Y_b_64, UtY_b_64
+                    del (
+                        direct_pair_cache, native_factors, Z_Basis_buf,
+                        E_all_buf, cached_specs_sub, cached_specs_64,
+                    )
                 break
             except _CholeskyFallback:
                 used_cholesky = False
@@ -2536,7 +2664,7 @@ def solve_multiple_kernel_ridge_nested_cv(
 
         if not conservative:
             scores_mean_cast = backend.asarray(scores_mean_acc, dtype=dtype)
-            slope = (backend.log(alphas) * 1e-10)[None, :, None]
+            slope = (log_alphas_dev * 1e-10)[None, :, None]
             scores_with_slope = scores_mean_cast + slope
 
             if local_alpha:
@@ -2582,11 +2710,8 @@ def solve_multiple_kernel_ridge_nested_cv(
                 upd_cols = np.flatnonzero(best_gamma_indices[i_f] == ii)
                 if len(upd_cols) > 0:
                     improved_per_fold[i_f] = upd_cols
-                    win_a = np.asarray(
-                        backend.to_numpy(best_alphas[i_f]), dtype=np.float64
-                    )[upd_cols]
-                    chosen_alpha_idx_per_fold[i_f] = np.argmin(
-                        np.abs(win_a[:, None] - alphas_np[None, :]), axis=1
+                    chosen_alpha_idx_per_fold[i_f] = (
+                        best_alpha_indices[i_f, upd_cols]
                     )
 
         # Fast in-loop joint outer test prediction capture (zero extra eigh).
@@ -2639,7 +2764,17 @@ def solve_multiple_kernel_ridge_nested_cv(
     # End of main loop
     ###########################################################################
 
-    deltas = backend.log(best_gammas) - backend.log(best_alphas[:, None, :])
+    best_alphas_np = np.asarray(
+        backend.to_numpy(best_alphas), dtype=np.float64)
+    valid_ba_np = np.isfinite(best_alphas_np) & (best_alphas_np > 0)
+    if np.all(valid_ba_np):
+        deltas = backend.log(best_gammas) - backend.log(
+            best_alphas[:, None, :])
+    else:
+        log_ba_np = np.full(best_alphas_np.shape, np.inf, dtype=np.float64)
+        log_ba_np[valid_ba_np] = np.log(best_alphas_np[valid_ba_np])
+        log_ba = backend.asarray_like(log_ba_np, best_alphas)
+        deltas = backend.log(best_gammas) - log_ba[:, None, :]
 
     if not need_post_weights:
         # Score joint out-of-fold predictions per outer fold.
@@ -2702,13 +2837,34 @@ def _to_numpy_scalar(val):
     return float(np.asarray(val).item())
 
 
+def _select_best_alphas_conservative_nested(
+        scores_fold_tile, log_alphas_dev, under_bias_dev, backend):
+    """Select conservative per-target alphas with masked finite log slope."""
+    scores_mean = backend.mean_float64(scores_fold_tile, axis=0)
+    scores_mean = scores_mean + (log_alphas_dev * 1e-10)[:, None]
+    alphas_argmax = backend.argmax(scores_mean, 0)
+
+    scores_std = scores_fold_tile.std(0)
+    to_beat = backend.apply_argmax(
+        scores_mean - scores_std, alphas_argmax, 0)
+    does_beat = backend.asarray(scores_mean > to_beat, dtype="float32")
+    bias = backend.asarray(log_alphas_dev, dtype="float32") * 1e-4
+    if under_bias_dev is not None:
+        bias = bias + under_bias_dev
+    does_beat = does_beat + bias[:, None]
+    alphas_argmax = backend.argmax(does_beat, 0)
+    best_scores_mean = backend.apply_argmax(scores_mean, alphas_argmax, 0)
+    return alphas_argmax, best_scores_mean
+
+
 def _update_conservative_tile(
-        i_f, col_slice, scores_fold_tile, alphas, gamma, ii, eps,
-        current_best_scores, best_gammas, best_alphas, best_gamma_indices,
-        cv_scores, backend):
+        i_f, col_slice, scores_fold_tile, alphas, log_alphas_dev,
+        under_bias_dev, gamma, ii, eps, current_best_scores, best_gammas,
+        best_alphas, best_gamma_indices, best_alpha_indices, cv_scores,
+        backend):
     """Select conservative alphas on one outer fold's target tile."""
-    alphas_argmax, cv_scores_sub = _select_best_alphas(
-        scores_fold_tile, alphas, local_alpha=True, conservative=True)
+    alphas_argmax, cv_scores_sub = _select_best_alphas_conservative_nested(
+        scores_fold_tile, log_alphas_dev, under_bias_dev, backend)
     cv_scores[i_f, ii, col_slice] = backend.to_cpu(cv_scores_sub)
     cur_best = current_best_scores[i_f, col_slice]
     mask = cv_scores_sub > cur_best + eps
@@ -2726,7 +2882,9 @@ def _update_conservative_tile(
         best_alphas[i_f, col_slice] = ba_sub
 
         mask_np = np.asarray(backend.to_numpy(mask), dtype=bool)
+        argmax_np = np.asarray(backend.to_numpy(alphas_argmax), dtype=np.int64)
         best_gamma_indices[i_f, col_slice][mask_np] = ii
+        best_alpha_indices[i_f, col_slice][mask_np] = argmax_np[mask_np]
 
 
 def _capture_joint_oof_for_candidate(
@@ -2851,9 +3009,7 @@ def _capture_joint_oof_for_candidate(
                                 - r_tr_64[None, :] + r_all
                             )
                         ev_tr, min_ev_raw, V_tr = _eigh_work_64(
-                            K_tt, backend.name, eps=eps)
-                        ev_tr, V_tr = _filter_direct_eigh_64(
-                            ev_tr, min_ev_raw, V_tr, backend.name)
+                            K_tt, backend.name, eps=eps, filter_nullspace=True)
                         if fit_intercept:
                             V_tr = V_tr - V_tr.mean(0)[None, :]
                         direct_fold_cache = (
@@ -3370,9 +3526,8 @@ def _compute_post_loop_outer_outputs(
                                     - r_tr_64[None, :] + r_all
                                 )
                             ev_tr, min_ev_raw, V_tr = _eigh_work_64(
-                                K_tt, backend.name, eps=eps)
-                            ev_tr, V_tr = _filter_direct_eigh_64(
-                                ev_tr, min_ev_raw, V_tr, backend.name)
+                                K_tt, backend.name, eps=eps,
+                                filter_nullspace=True)
                             if fit_intercept:
                                 V_tr = V_tr - V_tr.mean(0)[None, :]
                             direct_fold_cache = (
@@ -3745,7 +3900,13 @@ def solve_kernel_ridge_nested_cv(
         # Unscale from multiple-kernel convention (alpha * (K_TT + alpha I)^-1)
         # to single-kernel convention ((K_TT + alpha I)^-1), matching
         # solve_kernel_ridge_cv_eigenvalues.
-        dual_weights = dual_weights / backend.to_cpu(best_alphas)[:, None, :]
+        best_alphas_cpu = backend.to_cpu(best_alphas)
+        ba_np = np.asarray(backend.to_numpy(best_alphas_cpu))
+        valid_ba = np.isfinite(ba_np) & (ba_np > 0)
+        if not np.all(valid_ba):
+            ba_safe_np = np.where(valid_ba, ba_np, 1.0)
+            best_alphas_cpu = backend.asarray_like(ba_safe_np, best_alphas_cpu)
+        dual_weights = dual_weights / best_alphas_cpu[:, None, :]
 
     results = [best_alphas, test_scores, cv_scores]
     if return_predictions:
