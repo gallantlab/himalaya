@@ -4,6 +4,12 @@ Changelog
 Development Version
 -------------------
 
+- ENH add closed-form nested leave-one-fold-out cross-validation solvers
+  :func:`~himalaya.kernel_ridge.solve_multiple_kernel_ridge_nested_cv` and
+  :func:`~himalaya.kernel_ridge.solve_kernel_ridge_nested_cv`, and
+  scikit-learn compatible estimators
+  :class:`~himalaya.kernel_ridge.MultipleKernelRidgeNestedCV` and
+  :class:`~himalaya.kernel_ridge.KernelRidgeNestedCV`.
 - ENH add :func:`~himalaya.kernel_ridge.solve_weighted_kernel_ridge_eigenvalues`
   solver (``solver="eigenvalues"`` in
   :class:`~himalaya.kernel_ridge.WeightedKernelRidge`), grouping targets with

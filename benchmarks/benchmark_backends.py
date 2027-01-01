@@ -1,40 +1,52 @@
 #!/usr/bin/env python
 """Benchmark himalaya backends and git refs: speed and numerical equivalence of
-RidgeCV, KernelRidgeCV, GroupRidgeCV, and MultipleKernelRidgeCV across numpy,
-torch (CPU), torch_cuda, torch_mps, and cupy.
+RidgeCV, KernelRidgeCV, GroupRidgeCV, MultipleKernelRidgeCV,
+KernelRidgeNestedCV, and MultipleKernelRidgeNestedCV across numpy, torch (CPU),
+torch_cuda, torch_mps, and cupy.
 
 Usage
 -----
     # Benchmark current checkout across all available backends:
     python benchmarks/benchmark_backends.py [OPTIONS]
 
+    # Benchmark closed-form vs. standard outer-loop nested CV on any machine:
+    python benchmarks/benchmark_backends.py --preset nested
+    python benchmarks/benchmark_backends.py --preset brief_small
+    python benchmarks/benchmark_backends.py --preset brief_large
+    python benchmarks/benchmark_backends.py --preset nested_whole_brain
+
     # Compare current checkout head-to-head against another git ref (e.g. main):
     python benchmarks/benchmark_backends.py --compare_ref main --n_repetitions 3
 
-    # Compare two previously saved JSON benchmark files without re-running:
-    python benchmarks/benchmark_backends.py --compare_json base.json new.json
+    # Compare two saved JSON benchmark files (across refs or machines):
+    python benchmarks/benchmark_backends.py --compare_json machine_a.json machine_b.json
 
 Options
 -------
+    --preset NAME          Preconfigured nested-CV workload: nested, brief_small,
+                           brief_large, or nested_whole_brain
     --n_samples INT        Number of samples (default: 3000)
     --n_features INT       Number of features (default: 1000)
     --n_targets INT        Number of targets (default: 30000)
     --n_groups INT         Number of feature groups for GroupRidgeCV (default: 5)
+    --n_kernels INT        Number of linear feature bands for nested MKR (default: 3)
     --n_alphas INT         Number of alpha values (default: 20)
+    --alpha_min FLOAT      Lower bound for logspace alphas, 10^alpha_min (default: -3)
     --alpha_max FLOAT      Upper bound for logspace alphas, 10^alpha_max (default: 20)
-    --cv INT               Number of CV folds (default: 3)
+    --cv INT               Number of CV folds / runs (default: 3)
     --n_iter INT           Random-search iterations for MKR / GroupRidge (default: 5)
+    --split                Evaluate split R^2 across kernels in nested MKR benchmarks
     --n_repetitions INT    Repetitions per benchmark (default: 10)
     --seed INT             Random seed (default: 42)
     --backends STR,...     Comma-separated backends (default: auto-detect available)
-    --models STR,...       Comma-separated models to run (default: all four)
+    --models STR,...       Comma-separated models to run (default: standard + nested CV)
     --output_dir DIR       Directory for result files
                            (default: benchmarks/benchmark_results)
     --float64              Use float64 input instead of the default float32
     --fast                 Use small dimensions for a quick smoke test
     --warmup INT           Untimed warmup iterations for GPU backends (default: 1)
     --n_targets_batch INT  Target batch size for CV (default: 5000; 0 for None)
-    --diagonalize_method   Diagonalization method for KernelRidgeCV:
+    --diagonalize_method   Diagonalization method for kernel solvers:
                            auto, eigh, svd, or cholesky (default: auto)
     --compare_ref REF      Compare current checkout against git ref REF via a
                            temporary git worktree (e.g. --compare_ref main)
@@ -457,6 +469,321 @@ def _run_multiplekernelridgecv(X_train, Y_train, X_test, alphas, cv,
     return model, preds, t_fit, t_pred, extra
 
 
+def _build_nested_encoding_data(X, Y, cv, n_kernels):
+    """Build within-run demeaned linear band kernels and targets for nested
+    leave-one-run-out cross-validation benchmarks."""
+    if cv < 3:
+        raise ValueError(
+            f"Nested cross-validation requires --cv >= 3 (got {cv})."
+        )
+    n_samples, n_features = X.shape
+    fold_indices = np.array_split(np.arange(n_samples), cv)
+    runs = np.empty(n_samples, dtype=np.int64)
+    X_dm = X.copy()
+    Y_dm = Y.copy()
+    for r, idx in enumerate(fold_indices):
+        runs[idx] = r
+        X_dm[idx] -= X_dm[idx].mean(0, keepdims=True)
+        Y_dm[idx] -= Y_dm[idx].mean(0, keepdims=True)
+
+    n_k = max(1, min(int(n_kernels), n_features))
+    col_splits = np.array_split(np.arange(n_features), n_k)
+    Ks = np.stack([X_dm[:, cols] @ X_dm[:, cols].T for cols in col_splits])
+    K_single = Ks.sum(0)
+    return {
+        "Ks": Ks,
+        "K_single": K_single,
+        "Y": Y_dm,
+        "runs": runs,
+        "fold_indices": fold_indices,
+    }
+
+
+def _run_kernelridgenestedcv(nested_data, alphas, backend_name,
+                             n_targets_batch=None, diagonalize_method="auto",
+                             **kwargs):
+    from sklearn.model_selection import PredefinedSplit
+
+    from himalaya.backend import get_backend, set_backend
+    from himalaya.kernel_ridge import KernelRidgeNestedCV
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        set_backend(backend_name)
+
+    backend = get_backend()
+    K = backend.asarray(nested_data["K_single"])
+    Y = backend.asarray(nested_data["Y"])
+    cv_split = PredefinedSplit(nested_data["runs"])
+
+    solver_params = {"return_predictions": True}
+    if diagonalize_method != "auto":
+        solver_params["diagonalize_method"] = diagonalize_method
+    if n_targets_batch is not None:
+        solver_params["n_targets_batch"] = n_targets_batch
+
+    model = KernelRidgeNestedCV(
+        alphas=alphas, kernel="precomputed", cv=cv_split, warn=False,
+        solver_params=solver_params,
+    )
+
+    _sync_backend(backend_name)
+    t0 = time.perf_counter()
+    model.fit(K, Y)
+    _sync_backend(backend_name)
+    t_fit = time.perf_counter() - t0
+
+    preds = model.oof_predictions_
+    extra = {
+        "best_alphas": model.best_alphas_,
+        "test_scores": model.test_scores_,
+        "cv_scores": model.cv_scores_,
+    }
+    return model, preds, t_fit, 0.0, extra
+
+
+def _run_kernelridgenestedcv_standard(nested_data, alphas, backend_name,
+                                      n_targets_batch=None,
+                                      diagonalize_method="auto", **kwargs):
+    from sklearn.model_selection import PredefinedSplit
+
+    from himalaya.backend import get_backend, set_backend
+    from himalaya.kernel_ridge import solve_kernel_ridge_cv_eigenvalues
+    from himalaya.scoring import r2_score
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        set_backend(backend_name)
+
+    backend = get_backend()
+    K = backend.asarray(nested_data["K_single"])
+    Y = backend.asarray(nested_data["Y"])
+    alphas_b = backend.asarray_like(alphas, K)
+    outer_cv = PredefinedSplit(nested_data["runs"])
+    splits = list(outer_cv.split(Y))
+    n_samples, n_targets = Y.shape
+
+    _sync_backend(backend_name)
+    t0 = time.perf_counter()
+
+    oof_preds = backend.zeros_like(Y)
+    best_alphas_list = []
+    test_scores_list = []
+    cv_scores_list = []
+
+    for i_f, (tr_np, te_np) in enumerate(splits):
+        pos = np.full(n_samples, -1, dtype=np.int64)
+        pos[tr_np] = np.arange(len(tr_np), dtype=np.int64)
+        inner_fold = np.empty(len(tr_np), dtype=np.int64)
+        code = 0
+        for j_f, (_, j_te) in enumerate(splits):
+            if j_f == i_f:
+                continue
+            inner_fold[pos[j_te]] = code
+            code += 1
+        inner_cv = PredefinedSplit(inner_fold)
+
+        device = getattr(K, "device", None)
+        tr_d = backend.to_gpu(tr_np, device=device)
+        te_d = backend.to_gpu(te_np, device=device)
+        a_i, w_i, cv_i = solve_kernel_ridge_cv_eigenvalues(
+            K=K[tr_d][:, tr_d], Y=Y[tr_d], alphas=alphas_b, cv=inner_cv,
+            n_targets_batch=n_targets_batch,
+            diagonalize_method=diagonalize_method,
+        )[:3]
+        # solve_kernel_ridge_cv_eigenvalues always returns dual weights on CPU.
+        K_te = K[te_d][:, tr_d]
+        if n_targets_batch is not None and n_targets_batch < n_targets:
+            pred_i = backend.zeros_like(Y, shape=(len(te_np), n_targets))
+            for start in range(0, n_targets, n_targets_batch):
+                batch = slice(start, start + n_targets_batch)
+                w_b = backend.to_gpu(w_i[:, batch], device=device)
+                pred_i[:, batch] = backend.matmul(K_te, w_b)
+        else:
+            pred_i = backend.matmul(K_te, backend.to_gpu(w_i, device=device))
+        oof_preds[te_d] = pred_i
+        test_scores_list.append(r2_score(Y[te_d], pred_i))
+        best_alphas_list.append(a_i)
+        cv_scores_list.append(backend.to_numpy(cv_i).max(0))
+
+    best_alphas_all = backend.stack(best_alphas_list)
+    test_scores_all = backend.stack(test_scores_list)
+    cv_scores_all = np.stack(cv_scores_list)
+
+    _sync_backend(backend_name)
+    t_fit = time.perf_counter() - t0
+
+    extra = {
+        "best_alphas": best_alphas_all,
+        "test_scores": test_scores_all,
+        "cv_scores": cv_scores_all,
+    }
+    return None, oof_preds, t_fit, 0.0, extra
+
+
+def _run_multiplekernelridgenestedcv(nested_data, alphas, backend_name,
+                                     n_iter=5, random_state=42,
+                                     n_targets_batch=None,
+                                     diagonalize_method="auto",
+                                     nested_split=False, **kwargs):
+    from sklearn.model_selection import PredefinedSplit
+
+    from himalaya.backend import get_backend, set_backend
+    from himalaya.kernel_ridge import MultipleKernelRidgeNestedCV
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        set_backend(backend_name)
+
+    backend = get_backend()
+    Ks = backend.asarray(nested_data["Ks"])
+    Y = backend.asarray(nested_data["Y"])
+    cv_split = PredefinedSplit(nested_data["runs"])
+
+    solver_params = dict(
+        n_iter=n_iter,
+        alphas=alphas,
+        split=nested_split,
+        return_predictions=True,
+        progress_bar=False,
+    )
+    if diagonalize_method != "auto":
+        solver_params["diagonalize_method"] = diagonalize_method
+    if n_targets_batch is not None:
+        solver_params["n_targets_batch"] = n_targets_batch
+
+    model = MultipleKernelRidgeNestedCV(
+        kernels="precomputed",
+        solver="random_search",
+        solver_params=solver_params,
+        cv=cv_split,
+        random_state=random_state,
+    )
+
+    _sync_backend(backend_name)
+    t0 = time.perf_counter()
+    model.fit(Ks, Y)
+    _sync_backend(backend_name)
+    t_fit = time.perf_counter() - t0
+
+    preds = model.oof_predictions_
+    extra = {
+        "deltas": model.deltas_,
+        "best_alphas": model.best_alphas_,
+        "test_scores": model.test_scores_,
+        "cv_scores": model.cv_scores_,
+    }
+    return model, preds, t_fit, 0.0, extra
+
+
+def _run_multiplekernelridgenestedcv_standard(
+        nested_data, alphas, backend_name, n_iter=5, random_state=42,
+        n_targets_batch=None, diagonalize_method="auto", nested_split=False,
+        **kwargs):
+    from sklearn.model_selection import PredefinedSplit
+
+    from himalaya.backend import get_backend, set_backend
+    from himalaya.kernel_ridge import (
+        generate_dirichlet_samples,
+        predict_and_score_weighted_kernel_ridge,
+        predict_weighted_kernel_ridge,
+        solve_multiple_kernel_ridge_random_search,
+    )
+    from himalaya.scoring import r2_score, r2_score_split
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        set_backend(backend_name)
+
+    backend = get_backend()
+    Ks = backend.asarray(nested_data["Ks"])
+    Y = backend.asarray(nested_data["Y"])
+    alphas_b = backend.asarray_like(alphas, Ks)
+    outer_cv = PredefinedSplit(nested_data["runs"])
+    splits = list(outer_cv.split(Y))
+    n_kernels, n_samples, _ = Ks.shape
+    n_targets = Y.shape[1]
+    outer_score_fn = r2_score_split if nested_split else r2_score
+
+    _sync_backend(backend_name)
+    t0 = time.perf_counter()
+
+    gammas = generate_dirichlet_samples(
+        n_samples=n_iter, n_kernels=n_kernels, random_state=random_state)
+    gammas[0] = 1.0 / n_kernels
+    gammas = backend.asarray(gammas, dtype=Ks.dtype)
+
+    pred_shape = (
+        (n_kernels, n_samples, n_targets) if nested_split
+        else (n_samples, n_targets)
+    )
+    oof_preds = backend.zeros_like(Y, shape=pred_shape)
+    deltas_list = []
+    best_alphas_list = []
+    test_scores_list = []
+    cv_scores_list = []
+
+    for i_f, (tr_np, te_np) in enumerate(splits):
+        pos = np.full(n_samples, -1, dtype=np.int64)
+        pos[tr_np] = np.arange(len(tr_np), dtype=np.int64)
+        inner_fold = np.empty(len(tr_np), dtype=np.int64)
+        code = 0
+        for j_f, (_, j_te) in enumerate(splits):
+            if j_f == i_f:
+                continue
+            inner_fold[pos[j_te]] = code
+            code += 1
+        inner_cv = PredefinedSplit(inner_fold)
+
+        tr_d = backend.to_gpu(tr_np, device=getattr(Ks, "device", None))
+        te_d = backend.to_gpu(te_np, device=getattr(Ks, "device", None))
+        Ks_tr = Ks[:, tr_d][:, :, tr_d]
+        Ks_te = Ks[:, te_d][:, :, tr_d]
+        Y_tr = Y[tr_d]
+        Y_te = Y[te_d]
+
+        d_i, w_tr, cv_i = solve_multiple_kernel_ridge_random_search(
+            Ks=Ks_tr, Y=Y_tr, n_iter=gammas, alphas=alphas_b, cv=inner_cv,
+            return_weights="dual", n_targets_batch=n_targets_batch,
+            progress_bar=False, diagonalize_method=diagonalize_method,
+        )[:3]
+        deltas_list.append(d_i)
+        cv_scores_list.append(cv_i)
+        best_alphas_list.append(1.0 / backend.exp(d_i).sum(0))
+
+        sc_i = predict_and_score_weighted_kernel_ridge(
+            Ks=Ks_te, dual_weights=w_tr, deltas=d_i, Y=Y_te,
+            score_func=outer_score_fn, split=nested_split,
+            n_targets_batch=n_targets_batch,
+        )
+        test_scores_list.append(sc_i)
+
+        pred_i = predict_weighted_kernel_ridge(
+            Ks=Ks_te, dual_weights=w_tr, deltas=d_i, split=nested_split,
+            n_targets_batch=n_targets_batch,
+        )
+        if nested_split:
+            oof_preds[:, te_d, :] = pred_i
+        else:
+            oof_preds[te_d, :] = pred_i
+
+    deltas_all = backend.stack(deltas_list)
+    best_alphas_all = backend.stack(best_alphas_list)
+    test_scores_all = backend.stack(test_scores_list)
+    cv_scores_all = backend.stack(cv_scores_list)
+
+    _sync_backend(backend_name)
+    t_fit = time.perf_counter() - t0
+
+    extra = {
+        "deltas": deltas_all,
+        "best_alphas": best_alphas_all,
+        "test_scores": test_scores_all,
+        "cv_scores": cv_scores_all,
+    }
+    return None, oof_preds, t_fit, 0.0, extra
+
+
 # ---------------------------------------------------------------------------
 # Main benchmark logic
 # ---------------------------------------------------------------------------
@@ -466,6 +793,103 @@ MODEL_RUNNERS = {
     "KernelRidgeCV": _run_kernelridgecv,
     "GroupRidgeCV": _run_groupridgecv,
     "MultipleKernelRidgeCV": _run_multiplekernelridgecv,
+    "KernelRidgeNestedCV": _run_kernelridgenestedcv,
+    "KernelRidgeNestedCV_Standard": _run_kernelridgenestedcv_standard,
+    "MultipleKernelRidgeNestedCV": _run_multiplekernelridgenestedcv,
+    "MultipleKernelRidgeNestedCV_Standard": (
+        _run_multiplekernelridgenestedcv_standard
+    ),
+}
+
+DEFAULT_MODELS = [
+    "RidgeCV",
+    "KernelRidgeCV",
+    "GroupRidgeCV",
+    "MultipleKernelRidgeCV",
+    "KernelRidgeNestedCV",
+    "MultipleKernelRidgeNestedCV",
+]
+
+NESTED_MODEL_PAIRS = [
+    ("KernelRidgeNestedCV_Standard", "KernelRidgeNestedCV"),
+    ("MultipleKernelRidgeNestedCV_Standard", "MultipleKernelRidgeNestedCV"),
+]
+
+NESTED_MODELS = {
+    "KernelRidgeNestedCV",
+    "KernelRidgeNestedCV_Standard",
+    "MultipleKernelRidgeNestedCV",
+    "MultipleKernelRidgeNestedCV_Standard",
+}
+
+BENCHMARK_PRESETS = {
+    "nested": {
+        "n_samples": 900,
+        "n_features": 600,
+        "n_targets": 2000,
+        "n_kernels": 3,
+        "n_alphas": 20,
+        "alpha_min": -2.0,
+        "alpha_max": 7.0,
+        "cv": 9,
+        "n_iter": 10,
+        "n_repetitions": 3,
+        "models": [
+            "KernelRidgeNestedCV_Standard",
+            "KernelRidgeNestedCV",
+            "MultipleKernelRidgeNestedCV_Standard",
+            "MultipleKernelRidgeNestedCV",
+        ],
+    },
+    "brief_small": {
+        "n_samples": 720,
+        "n_features": 600,
+        "n_targets": 1500,
+        "n_kernels": 3,
+        "n_alphas": 20,
+        "alpha_min": -2.0,
+        "alpha_max": 7.0,
+        "cv": 9,
+        "n_iter": 25,
+        "n_repetitions": 1,
+        "models": [
+            "MultipleKernelRidgeNestedCV_Standard",
+            "MultipleKernelRidgeNestedCV",
+        ],
+    },
+    "brief_large": {
+        "n_samples": 1350,
+        "n_features": 900,
+        "n_targets": 10000,
+        "n_kernels": 3,
+        "n_alphas": 20,
+        "alpha_min": -2.0,
+        "alpha_max": 7.0,
+        "cv": 9,
+        "n_iter": 3,
+        "n_repetitions": 1,
+        "models": [
+            "MultipleKernelRidgeNestedCV_Standard",
+            "MultipleKernelRidgeNestedCV",
+        ],
+    },
+    "nested_whole_brain": {
+        "n_samples": 1800,
+        "n_features": 1500,
+        "n_targets": 80000,
+        "n_kernels": 3,
+        "n_alphas": 20,
+        "alpha_min": -2.0,
+        "alpha_max": 7.0,
+        "cv": 9,
+        "n_iter": 20,
+        "n_targets_batch": 10000,
+        "n_repetitions": 3,
+        "models": [
+            "MultipleKernelRidgeNestedCV_Standard",
+            "MultipleKernelRidgeNestedCV",
+        ],
+    },
 }
 
 GPU_BACKENDS = ("torch_cuda", "torch_mps", "cupy")
@@ -477,7 +901,9 @@ def run_benchmarks(args, save_preds_path=None):
     # Generate synthetic data once (float32 by default, float64 if requested)
     dtype = np.float64 if args.float64 else np.float32
     X = rng.randn(args.n_samples, args.n_features).astype(dtype)
-    W_true = rng.randn(args.n_features, args.n_targets).astype(dtype)
+    W_true = (
+        rng.randn(args.n_features, args.n_targets) / np.sqrt(args.n_features)
+    ).astype(dtype)
     Y = (X @ W_true
          + 0.5 * rng.randn(args.n_samples, args.n_targets).astype(dtype))
 
@@ -485,11 +911,18 @@ def run_benchmarks(args, save_preds_path=None):
     X_train, X_test = X[:split], X[split:]
     Y_train = Y[:split]
 
-    alphas = np.logspace(-3, args.alpha_max, args.n_alphas, dtype=dtype)
+    alphas = np.logspace(
+        args.alpha_min, args.alpha_max, args.n_alphas, dtype=dtype)
 
     backends = args.backends
     models = args.models
     n_tb = args.n_targets_batch
+
+    has_nested = any("Nested" in m for m in models)
+    nested_data = (
+        _build_nested_encoding_data(X, Y, args.cv, args.n_kernels)
+        if has_nested else None
+    )
 
     print(f"Models to benchmark:   {models}")
     print(f"Backends to benchmark: {backends}")
@@ -501,9 +934,12 @@ def run_benchmarks(args, save_preds_path=None):
     )
     print(
         f"CV: folds={args.cv}, n_iter={args.n_iter}, "
-        f"n_groups={args.n_groups}, n_targets_batch={n_tb}, "
+        f"n_groups={args.n_groups}, n_kernels={args.n_kernels}, "
+        f"split={args.split}, n_targets_batch={n_tb}, "
         f"repetitions={args.n_repetitions}"
     )
+    if args.preset:
+        print(f"Preset: {args.preset}")
     if args.warmup > 0:
         print(f"Warmup iterations for GPU backends: {args.warmup}")
     if args.diagonalize_method != "auto":
@@ -512,6 +948,7 @@ def run_benchmarks(args, save_preds_path=None):
 
     all_results = []
     saved_preds = {}
+    nested_artifacts = {}
 
     for model_name in models:
         runner = MODEL_RUNNERS[model_name]
@@ -527,6 +964,7 @@ def run_benchmarks(args, save_preds_path=None):
             X_train=X_train,
             Y_train=Y_train,
             X_test=X_test,
+            nested_data=nested_data,
             alphas=alphas,
             cv=args.cv,
             n_iter=args.n_iter,
@@ -534,6 +972,7 @@ def run_benchmarks(args, save_preds_path=None):
             n_groups=args.n_groups,
             n_targets_batch=n_tb,
             diagonalize_method=args.diagonalize_method,
+            nested_split=args.split,
         )
 
         for backend_name in backends:
@@ -569,9 +1008,11 @@ def run_benchmarks(args, save_preds_path=None):
                 "n_features": args.n_features,
                 "n_targets": args.n_targets,
                 "n_groups": args.n_groups,
+                "n_kernels": args.n_kernels,
                 "n_alphas": args.n_alphas,
                 "cv": args.cv,
                 "n_iter": args.n_iter,
+                "split": args.split,
                 "n_targets_batch": n_tb,
                 "input_dtype": dtype.__name__,
                 "n_repetitions": args.n_repetitions,
@@ -608,6 +1049,11 @@ def run_benchmarks(args, save_preds_path=None):
                 saved_preds[f"{model_name}::{backend_name}"] = (
                     _to_numpy(last_preds).astype(np.float32)
                 )
+            if "Nested" in model_name:
+                nested_artifacts[(model_name, backend_name)] = {
+                    "preds": last_preds,
+                    "extras": last_extras,
+                }
 
             print(
                 f"  [{backend_name:12s}] fit: {record['fit_time_mean']:.4f}s "
@@ -672,25 +1118,100 @@ def run_benchmarks(args, save_preds_path=None):
     if save_preds_path is not None:
         np.savez(save_preds_path, **saved_preds)
 
-    return all_results
+    nested_comparisons = _compute_nested_cv_comparisons(
+        all_results, nested_artifacts)
+    return all_results, nested_comparisons
+
+
+def _compute_nested_cv_comparisons(results, nested_artifacts):
+    """Compare closed-form NestedCV models head-to-head against their standard
+    outer-loop himalaya counterparts on each backend."""
+    rec_map = {
+        (r["model"], r["backend"]): r
+        for r in results if r.get("status") == "ok"
+    }
+    comparisons = []
+    for std_model, fast_model in NESTED_MODEL_PAIRS:
+        seen_backends = []
+        for r in results:
+            if (r["model"] in (std_model, fast_model)
+                    and r["backend"] not in seen_backends):
+                seen_backends.append(r["backend"])
+        for b_name in seen_backends:
+            r_std = rec_map.get((std_model, b_name))
+            r_fast = rec_map.get((fast_model, b_name))
+            if r_std is None or r_fast is None:
+                continue
+            std_fit = r_std["fit_time_mean"]
+            fast_fit = r_fast["fit_time_mean"]
+            std_min = r_std["fit_time_min"]
+            fast_min = r_fast["fit_time_min"]
+            entry = {
+                "model": fast_model,
+                "standard_model": std_model,
+                "backend": b_name,
+                "standard_fit_mean": std_fit,
+                "standard_fit_std": r_std["fit_time_std"],
+                "standard_fit_min": std_min,
+                "closed_form_fit_mean": fast_fit,
+                "closed_form_fit_std": r_fast["fit_time_std"],
+                "closed_form_fit_min": fast_min,
+                "speedup_mean": (
+                    float(std_fit / fast_fit) if fast_fit > 0 else None
+                ),
+                "speedup_min": (
+                    float(std_min / fast_min) if fast_min > 0 else None
+                ),
+            }
+            art_std = nested_artifacts.get((std_model, b_name))
+            art_fast = nested_artifacts.get((fast_model, b_name))
+            if art_std and art_fast:
+                oof_cmp = _compare_arrays(
+                    art_std["preds"], art_fast["preds"], "oof_predictions")
+                entry["oof_max_abs_diff"] = oof_cmp.get("max_abs_diff")
+                entry["oof_mean_abs_diff"] = oof_cmp.get("mean_abs_diff")
+                entry["oof_correlation"] = oof_cmp.get("correlation")
+                ex_s = art_std.get("extras") or {}
+                ex_f = art_fast.get("extras") or {}
+                if "test_scores" in ex_s and "test_scores" in ex_f:
+                    ts_cmp = _compare_arrays(
+                        ex_s["test_scores"], ex_f["test_scores"],
+                        "test_scores",
+                    )
+                    entry["test_scores_max_abs_diff"] = ts_cmp.get(
+                        "max_abs_diff")
+                    entry["test_scores_mean_real_r2"] = float(
+                        np.mean(_to_numpy(ex_f["test_scores"])))
+                hp_key = "deltas" if "deltas" in ex_f else "best_alphas"
+                if hp_key in ex_s and hp_key in ex_f:
+                    hp_s = _to_numpy(ex_s[hp_key])
+                    hp_f = _to_numpy(ex_f[hp_key])
+                    agree = np.isclose(hp_s, hp_f, rtol=1e-4, atol=1e-5)
+                    entry["hyperparam_agreement"] = float(np.mean(agree))
+            comparisons.append(entry)
+    return comparisons
 
 
 # ---------------------------------------------------------------------------
 # Serialization & Markdown formatting
 # ---------------------------------------------------------------------------
 
-def _build_json_payload(results, system_info, args):
-    return {
+def _build_json_payload(results, system_info, args, nested_comparisons=None):
+    payload = {
         "system_info": system_info,
         "parameters": {
+            "preset": args.preset,
             "n_samples": args.n_samples,
             "n_features": args.n_features,
             "n_targets": args.n_targets,
             "n_groups": args.n_groups,
+            "n_kernels": args.n_kernels,
             "n_alphas": args.n_alphas,
+            "alpha_min": args.alpha_min,
             "alpha_max": args.alpha_max,
             "cv": args.cv,
             "n_iter": args.n_iter,
+            "split": args.split,
             "n_targets_batch": args.n_targets_batch,
             "diagonalize_method": args.diagonalize_method,
             "n_repetitions": args.n_repetitions,
@@ -702,11 +1223,15 @@ def _build_json_payload(results, system_info, args):
         },
         "results": results,
     }
+    if nested_comparisons:
+        payload["nested_cv_comparisons"] = nested_comparisons
+    return payload
 
 
-def write_json(results, system_info, args, path):
+def write_json(results, system_info, args, path, nested_comparisons=None):
     """Write full results with metadata to JSON."""
-    output = _build_json_payload(results, system_info, args)
+    output = _build_json_payload(
+        results, system_info, args, nested_comparisons=nested_comparisons)
     with open(path, "w") as f:
         json.dump(output, f, indent=2, default=str)
     print(f"JSON results written to {path}")
@@ -918,6 +1443,65 @@ def format_backend_markdown_table(results):
     return _render_gfm_table(headers, alignments, rows)
 
 
+def format_nested_cv_markdown_table(nested_comparisons):
+    """Build a GitHub-Flavored Markdown table comparing closed-form NestedCV
+    against standard outer-loop himalaya nested CV."""
+    headers = [
+        "Model",
+        "Backend",
+        "Standard Nested CV",
+        "Closed-Form Nested CV",
+        "Speedup (mean)",
+        "Speedup (min)",
+        "OOF Max Diff",
+        "OOF Corr",
+        "Test R2 Max Diff",
+        "HP Match",
+    ]
+    alignments = ["l", "l", "r", "r", "r", "r", "r", "r", "r", "r"]
+    rows = []
+    for c in nested_comparisons:
+        sp_m = c.get("speedup_mean")
+        sp_min = c.get("speedup_min")
+        sp_m_str = (
+            f"**{sp_m:.2f}x**" if sp_m and sp_m >= 1.05
+            else (f"{sp_m:.2f}x" if sp_m else "-")
+        )
+        sp_min_str = (
+            f"**{sp_min:.2f}x**" if sp_min and sp_min >= 1.05
+            else (f"{sp_min:.2f}x" if sp_min else "-")
+        )
+        oof_diff = (
+            f"`{c['oof_max_abs_diff']:.2e}`"
+            if c.get("oof_max_abs_diff") is not None else "-"
+        )
+        oof_corr = (
+            f"`{c['oof_correlation']:.8f}`"
+            if c.get("oof_correlation") is not None else "-"
+        )
+        ts_diff = (
+            f"`{c['test_scores_max_abs_diff']:.2e}`"
+            if c.get("test_scores_max_abs_diff") is not None else "-"
+        )
+        hp_agree = (
+            f"{100.0 * c['hyperparam_agreement']:.2f}%"
+            if c.get("hyperparam_agreement") is not None else "-"
+        )
+        rows.append([
+            f"`{c['model']}`",
+            f"`{c['backend']}`",
+            f"{c['standard_fit_mean']:.4f}s",
+            f"**{c['closed_form_fit_mean']:.4f}s**",
+            sp_m_str,
+            sp_min_str,
+            oof_diff,
+            oof_corr,
+            ts_diff,
+            hp_agree,
+        ])
+    return _render_gfm_table(headers, alignments, rows)
+
+
 def _format_failure_status(record):
     err = str(record.get("error", "")).lower()
     if "out of memory" in err:
@@ -931,11 +1515,20 @@ def format_comparison_markdown_table(
     base_payload, new_payload, base_label="Baseline", new_label="Current",
     cross_diffs=None,
 ):
-    """Build a GitHub-Flavored Markdown table comparing two benchmark runs."""
-    base_map = {
-        (r["model"], r["backend"]): r
-        for r in base_payload.get("results", [])
-    }
+    """Build a GitHub-Flavored Markdown table comparing two benchmark runs
+    (across git refs or across different machines/backends)."""
+    base_results = base_payload.get("results", [])
+    base_map = {(r["model"], r["backend"]): r for r in base_results}
+    best_base_per_model = {}
+    for r in base_results:
+        if r.get("status") != "ok" or r.get("total_time_mean") is None:
+            continue
+        m = r["model"]
+        if (m not in best_base_per_model
+                or r["total_time_mean"]
+                < best_base_per_model[m]["total_time_mean"]):
+            best_base_per_model[m] = r
+
     new_results = new_payload.get("results", [])
 
     has_diffs = bool(cross_diffs)
@@ -958,8 +1551,14 @@ def format_comparison_markdown_table(
     for r_new in new_results:
         key = (r_new.get("model"), r_new.get("backend"))
         r_base = base_map.get(key)
+        backend_cell = f"`{key[1]}`"
         if r_base is None:
-            continue
+            # Cross-machine fallback: compare unmatched backend (e.g.
+            # torch_cuda or torch_mps) against baseline's fastest backend.
+            r_base = best_base_per_model.get(key[0])
+            if r_base is None:
+                continue
+            backend_cell = f"`{key[1]}` (vs `{r_base['backend']}`)"
 
         base_ok = r_base.get("status") == "ok"
         new_ok = r_new.get("status") == "ok"
@@ -974,7 +1573,7 @@ def format_comparison_markdown_table(
                       if new_ok else "—")
             row = [
                 f"`{key[0]}`",
-                f"`{key[1]}`",
+                backend_cell,
                 bf_str,
                 nf_str,
                 "—",
@@ -1001,7 +1600,7 @@ def format_comparison_markdown_table(
 
         row = [
             f"`{key[0]}`",
-            f"`{key[1]}`",
+            backend_cell,
             f"{bf:.4f}s",
             f"**{nf:.4f}s**" if fit_sp >= 1.05 else f"{nf:.4f}s",
             fit_sp_str,
@@ -1087,7 +1686,7 @@ def plot_results(results, output_dir, stamp):
     ax.set_ylabel("Total time (s)")
     ax.set_title("Benchmark: Total Computation Time (fit + predict)")
     ax.set_xticks(x)
-    ax.set_xticklabels(models)
+    ax.set_xticklabels(models, rotation=12 if len(models) > 4 else 0)
     ax.legend()
     ax.grid(axis="y", alpha=0.3)
     fig.tight_layout()
@@ -1124,7 +1723,9 @@ def _build_worker_cmd(script_path, args, repo_root, json_out, preds_out):
         "--n_features", str(args.n_features),
         "--n_targets", str(args.n_targets),
         "--n_groups", str(args.n_groups),
+        "--n_kernels", str(args.n_kernels),
         "--n_alphas", str(args.n_alphas),
+        "--alpha_min", str(args.alpha_min),
         "--alpha_max", str(args.alpha_max),
         "--cv", str(args.cv),
         "--n_iter", str(args.n_iter),
@@ -1137,6 +1738,8 @@ def _build_worker_cmd(script_path, args, repo_root, json_out, preds_out):
         "--backends", ",".join(args.backends),
         "--models", ",".join(args.models),
     ]
+    if args.split:
+        cmd.append("--split")
     if args.float64:
         cmd.append("--float64")
     return cmd
@@ -1236,7 +1839,14 @@ def _run_git_ref_comparison(args, repo_root, script_path):
     write_csv(cur_payload["results"], csv_path)
     plot_results(cur_payload["results"], args.output_dir, stamp)
 
-    cmp_section = (
+    extra_sections = []
+    if cur_payload.get("nested_cv_comparisons"):
+        extra_sections.append(
+            "#### Nested CV Speedup (Closed-Form vs. Standard Outer-Loop)\n\n"
+            + format_nested_cv_markdown_table(
+                cur_payload["nested_cv_comparisons"])
+        )
+    extra_sections.append(
         f"#### Speedup vs. `{base_label}`\n\n"
         + format_comparison_markdown_table(
             base_payload,
@@ -1251,14 +1861,34 @@ def _run_git_ref_comparison(args, repo_root, script_path):
         system_info=cur_payload.get("system_info"),
         params=cur_payload.get("parameters"),
         md_path=md_path,
-        extra_sections=[cmp_section],
+        extra_sections=extra_sections,
     )
+
+
+def _describe_machine_label(payload, fallback):
+    sys_info = payload.get("system_info", {})
+    if sys_info.get("cuda_device"):
+        return sys_info["cuda_device"]
+    if sys_info.get("mps_available"):
+        return f"{sys_info.get('processor', 'Apple Silicon')} (MPS)"
+    if sys_info.get("processor"):
+        return sys_info["processor"]
+    return sys_info.get("git_sha") or fallback
 
 
 def main():
     parser = argparse.ArgumentParser(
         description="Benchmark himalaya backends and git refs for speed "
         "and numerical equivalence."
+    )
+    parser.add_argument(
+        "--preset",
+        type=str,
+        default=None,
+        choices=list(BENCHMARK_PRESETS),
+        help="Preconfigured nested-CV workload for cross-machine benchmarking "
+        f"({list(BENCHMARK_PRESETS)}). Explicit CLI flags override preset "
+        "values.",
     )
     parser.add_argument("--n_samples", type=int, default=3000)
     parser.add_argument("--n_features", type=int, default=1000)
@@ -1267,13 +1897,26 @@ def main():
         "--n_groups", type=int, default=5,
         help="Number of feature groups for GroupRidgeCV (default: 5).",
     )
+    parser.add_argument(
+        "--n_kernels", type=int, default=3,
+        help="Number of linear feature bands for nested MKR benchmarks "
+        "(default: 3).",
+    )
     parser.add_argument("--n_alphas", type=int, default=20)
     parser.add_argument(
-        "--alpha_max", type=float, default=20,
+        "--alpha_min", type=float, default=-3.0,
+        help="Lower bound for logspace alphas, 10^alpha_min (default: -3).",
+    )
+    parser.add_argument(
+        "--alpha_max", type=float, default=20.0,
         help="Upper bound for logspace alphas, 10^alpha_max (default: 20).",
     )
     parser.add_argument("--cv", type=int, default=3)
     parser.add_argument("--n_iter", type=int, default=5)
+    parser.add_argument(
+        "--split", action="store_true",
+        help="Evaluate split R^2 across kernels in nested MKR benchmarks.",
+    )
     parser.add_argument(
         "--n_repetitions", type=int, default=10,
         help="Repetitions per benchmark (default: 10).",
@@ -1291,7 +1934,7 @@ def main():
         type=str,
         default=None,
         help="Comma-separated models from "
-        f"{list(MODEL_RUNNERS)} (default: all).",
+        f"{list(MODEL_RUNNERS)} (default: {DEFAULT_MODELS}).",
     )
     parser.add_argument(
         "--output_dir", type=str, default=None,
@@ -1305,8 +1948,8 @@ def main():
     parser.add_argument(
         "--fast", action="store_true",
         help="Quick smoke test with small dimensions "
-        "(n_samples=200, n_features=100, n_targets=50, n_alphas=5, "
-        "n_repetitions=3).",
+        "(n_samples=180, n_features=90, n_targets=48, n_alphas=5, "
+        "n_repetitions=2).",
     )
     parser.add_argument(
         "--warmup", type=int, default=1,
@@ -1322,8 +1965,7 @@ def main():
         "--diagonalize_method", type=str, default="auto",
         choices=["auto", "eigh", "svd", "cholesky"],
         help="Method for kernel matrix diagonalization/factorization in "
-        "KernelRidgeCV / MultipleKernelRidgeCV. Default: auto (uses "
-        "Cholesky when faster and numerically equivalent to eigh).",
+        "KernelRidgeCV / MultipleKernelRidgeCV / NestedCV. Default: auto.",
     )
     parser.add_argument(
         "--compare_ref", type=str, default=None,
@@ -1344,27 +1986,56 @@ def main():
                         help=argparse.SUPPRESS)
     parser.add_argument("--_worker_preds", type=str, default=None,
                         help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    pre_args = parser.parse_args()
 
     # Pure offline JSON-to-JSON comparison mode (no benchmarks executed)
-    if args.compare_json and len(args.compare_json) == 2:
+    if pre_args.compare_json and len(pre_args.compare_json) == 2:
+        args = pre_args
         with open(args.compare_json[0]) as f:
             base_payload = json.load(f)
         with open(args.compare_json[1]) as f:
             new_payload = json.load(f)
-        base_lbl = (
-            base_payload.get("system_info", {}).get("git_sha")
-            or os.path.basename(args.compare_json[0])
+        same_hw = (
+            base_payload.get("system_info", {}).get("processor")
+            == new_payload.get("system_info", {}).get("processor")
+            and base_payload.get("system_info", {}).get("cuda_device")
+            == new_payload.get("system_info", {}).get("cuda_device")
         )
-        new_lbl = (
-            new_payload.get("system_info", {}).get("git_sha")
-            or os.path.basename(args.compare_json[1])
-        )
+        if same_hw:
+            base_lbl = (
+                base_payload.get("system_info", {}).get("git_sha")
+                or os.path.basename(args.compare_json[0])
+            )
+            new_lbl = (
+                new_payload.get("system_info", {}).get("git_sha")
+                or os.path.basename(args.compare_json[1])
+            )
+        else:
+            base_lbl = _describe_machine_label(
+                base_payload, os.path.basename(args.compare_json[0]))
+            new_lbl = _describe_machine_label(
+                new_payload, os.path.basename(args.compare_json[1]))
         stored_diffs = (
             new_payload.get("baseline_comparison", {})
             .get("prediction_diffs_vs_baseline")
         )
-        cmp_md = (
+        extra_secs = []
+        if not same_hw and base_payload.get("system_info"):
+            base_fname = os.path.basename(args.compare_json[0])
+            extra_secs.append(
+                _format_metadata_markdown(
+                    base_payload["system_info"],
+                    base_payload.get("parameters", {}),
+                    title=f"Baseline Machine (`{base_fname}`)",
+                )
+            )
+        if new_payload.get("nested_cv_comparisons"):
+            extra_secs.append(
+                "#### Nested CV Speedup (Closed-Form vs. Standard Outer-Loop)\n\n"
+                + format_nested_cv_markdown_table(
+                    new_payload["nested_cv_comparisons"])
+            )
+        extra_secs.append(
             f"#### Speedup (`{base_lbl}` vs. `{new_lbl}`)\n\n"
             + format_comparison_markdown_table(
                 base_payload, new_payload,
@@ -1376,23 +2047,31 @@ def main():
             new_payload.get("results", []),
             system_info=new_payload.get("system_info"),
             params=new_payload.get("parameters"),
-            extra_sections=[cmp_md],
+            extra_sections=extra_secs,
         )
         return
-    elif args.compare_json and len(args.compare_json) > 2:
+    elif pre_args.compare_json and len(pre_args.compare_json) > 2:
         parser.error("--compare_json accepts 1 or 2 JSON paths.")
+
+    models_from_default = (pre_args.preset is None and pre_args.models is None)
+    defaults_override = {}
+    if pre_args.preset is not None:
+        for key, val in BENCHMARK_PRESETS[pre_args.preset].items():
+            if key == "models" and isinstance(val, (list, tuple)):
+                defaults_override[key] = ",".join(val)
+            else:
+                defaults_override[key] = val
+    if pre_args.fast:
+        defaults_override.update({
+            "n_samples": 180, "n_features": 90, "n_targets": 48,
+            "n_alphas": 5, "alpha_max": 3, "n_repetitions": 2,
+        })
+    if defaults_override:
+        parser.set_defaults(**defaults_override)
+    args = parser.parse_args()
 
     if args.n_targets_batch == 0:
         args.n_targets_batch = None
-
-    if args.fast:
-        fast_defaults = {
-            "n_samples": 200, "n_features": 100, "n_targets": 50,
-            "n_alphas": 5, "alpha_max": 3, "n_repetitions": 3,
-        }
-        for key, val in fast_defaults.items():
-            if f"--{key}" not in sys.argv:
-                setattr(args, key, val)
 
     script_path = os.path.abspath(__file__)
     script_dir = os.path.dirname(script_path)
@@ -1411,7 +2090,7 @@ def main():
         ]
 
     if args.models is None:
-        args.models = list(MODEL_RUNNERS)
+        args.models = list(DEFAULT_MODELS)
     else:
         args.models = [
             m.strip() for m in args.models.split(",") if m.strip()
@@ -1422,6 +2101,23 @@ def main():
                 f"Unknown model(s) {unknown}; choose from {list(MODEL_RUNNERS)}"
             )
 
+    if args.cv < 3:
+        nested_in_models = [m for m in args.models if m in NESTED_MODELS]
+        if nested_in_models:
+            if models_from_default:
+                args.models = [
+                    m for m in args.models if m not in NESTED_MODELS
+                ]
+                print(
+                    f"Note: skipping nested CV models {nested_in_models} "
+                    f"because --cv={args.cv} < 3."
+                )
+            else:
+                raise ValueError(
+                    "Nested cross-validation requires --cv >= 3 "
+                    f"(got {args.cv})."
+                )
+
     # Subprocess worker mode for --compare_ref
     if args._worker_json:
         system_info = _get_system_info(repo_root)
@@ -1429,8 +2125,10 @@ def main():
         for k, v in system_info.items():
             print(f"  {k}: {v}")
         print()
-        results = run_benchmarks(args, save_preds_path=args._worker_preds)
-        payload = _build_json_payload(results, system_info, args)
+        results, nested_comparisons = run_benchmarks(
+            args, save_preds_path=args._worker_preds)
+        payload = _build_json_payload(
+            results, system_info, args, nested_comparisons=nested_comparisons)
         with open(args._worker_json, "w") as f:
             json.dump(payload, f, indent=2, default=str)
         return
@@ -1450,22 +2148,31 @@ def main():
         print(f"  {k}: {v}")
     print()
 
-    results = run_benchmarks(args)
+    results, nested_comparisons = run_benchmarks(args)
 
     os.makedirs(args.output_dir, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     json_path = os.path.join(args.output_dir, f"benchmark_{stamp}.json")
     csv_path = os.path.join(args.output_dir, f"benchmark_{stamp}.csv")
     md_path = os.path.join(args.output_dir, f"benchmark_{stamp}.md")
-    write_json(results, system_info, args, json_path)
+    write_json(
+        results, system_info, args, json_path,
+        nested_comparisons=nested_comparisons,
+    )
     write_csv(results, csv_path)
     plot_results(results, args.output_dir, stamp)
 
     extra_sections = []
+    if nested_comparisons:
+        extra_sections.append(
+            "#### Nested CV Speedup (Closed-Form vs. Standard Outer-Loop)\n\n"
+            + format_nested_cv_markdown_table(nested_comparisons)
+        )
     if args.compare_json and len(args.compare_json) == 1:
         with open(args.compare_json[0]) as f:
             base_payload = json.load(f)
-        new_payload = _build_json_payload(results, system_info, args)
+        new_payload = _build_json_payload(
+            results, system_info, args, nested_comparisons=nested_comparisons)
         base_lbl = (
             base_payload.get("system_info", {}).get("git_sha")
             or os.path.basename(args.compare_json[0])
@@ -1482,7 +2189,9 @@ def main():
     print_summary_table(
         results,
         system_info=system_info,
-        params=_build_json_payload(results, system_info, args)["parameters"],
+        params=_build_json_payload(
+            results, system_info, args, nested_comparisons=nested_comparisons
+        )["parameters"],
         md_path=md_path,
         extra_sections=extra_sections,
     )

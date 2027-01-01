@@ -44,8 +44,10 @@ Estimators compatible with the ``scikit-learn`` API.
    :template: class.rst
    KernelRidge
    KernelRidgeCV
+   KernelRidgeNestedCV
    WeightedKernelRidge
    MultipleKernelRidgeCV
+   MultipleKernelRidgeNestedCV
 
    Kernelizer
    ColumnKernelizer
@@ -62,7 +64,10 @@ Solver functions
    :template: function.rst
 
    KERNEL_RIDGE_SOLVERS
+   KERNEL_RIDGE_CV_SOLVERS
+   KERNEL_RIDGE_NESTED_CV_SOLVERS
    solve_kernel_ridge_cv_eigenvalues
+   solve_kernel_ridge_nested_cv
    solve_kernel_ridge_eigenvalues
    solve_kernel_ridge_gradient_descent
    solve_kernel_ridge_conjugate_gradient
@@ -74,8 +79,10 @@ Solver functions
    solve_weighted_kernel_ridge_neumann_series
 
    MULTIPLE_KERNEL_RIDGE_SOLVERS
+   MULTIPLE_KERNEL_RIDGE_NESTED_CV_SOLVERS
    solve_multiple_kernel_ridge_hyper_gradient
    solve_multiple_kernel_ridge_random_search
+   solve_multiple_kernel_ridge_nested_cv
 
 
 
